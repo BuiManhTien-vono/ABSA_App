@@ -12,7 +12,6 @@ namespace HigenAbsa.Modules.CoreSync.Endpoints;
 public class LazadaController(
     ILazadaAuthService authService,
     ILazadaApiService apiService,
-    IStoreService storeService,
     ILogger<LazadaController> logger) : ControllerBase
 {
     [HttpGet("authorize-url")]

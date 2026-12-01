@@ -77,12 +77,13 @@ public class CoreSyncDbContext : DbContext
                   .OnDelete(DeleteBehavior.SetNull);
         });
 
-        // Seed Platforms
+        // Seed Platforms (static timestamp required for deterministic EF Core migrations)
+        var seedTimestamp = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         modelBuilder.Entity<Platform>().HasData(
-            new Platform { Id = 1, Code = "SHOPEE", Name = "Shopee Việt Nam", IsActive = true, CreatedAt = DateTimeOffset.UtcNow },
-            new Platform { Id = 2, Code = "LAZADA", Name = "Lazada Việt Nam", IsActive = true, CreatedAt = DateTimeOffset.UtcNow },
-            new Platform { Id = 3, Code = "TIKI", Name = "Tiki", IsActive = true, CreatedAt = DateTimeOffset.UtcNow },
-            new Platform { Id = 4, Code = "TIKTOK_SHOP", Name = "TikTok Shop Việt Nam", IsActive = true, CreatedAt = DateTimeOffset.UtcNow }
+            new Platform { Id = 1, Code = "SHOPEE", Name = "Shopee Việt Nam", IsActive = true, CreatedAt = seedTimestamp },
+            new Platform { Id = 2, Code = "LAZADA", Name = "Lazada Việt Nam", IsActive = true, CreatedAt = seedTimestamp },
+            new Platform { Id = 3, Code = "TIKI", Name = "Tiki", IsActive = true, CreatedAt = seedTimestamp },
+            new Platform { Id = 4, Code = "TIKTOK_SHOP", Name = "TikTok Shop Việt Nam", IsActive = true, CreatedAt = seedTimestamp }
         );
     }
 }

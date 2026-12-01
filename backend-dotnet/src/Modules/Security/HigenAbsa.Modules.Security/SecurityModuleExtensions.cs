@@ -19,7 +19,10 @@ public static class SecurityModuleExtensions
 
         services.AddDbContext<SecurityDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
-                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null)));
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", SecurityDbContext.SchemaName);
+                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
+            }));
 
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
         services.AddScoped<IAuthService, AuthService>();

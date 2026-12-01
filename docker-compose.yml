@@ -5,16 +5,28 @@ services:
     restart: unless-stopped
     environment:
       - ACCEPT_EULA=Y
-      - MSSQL_SA_PASSWORD=HigenAbsa@2026!
+      - MSSQL_SA_PASSWORD=${MSSQL_SA_PASSWORD:-HigenAbsa@2026!}
     ports:
       - "1433:1433"
     volumes:
       - mssql_data:/var/opt/mssql
     healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'HigenAbsa@2026!' -C -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P 'HigenAbsa@2026!' -Q 'SELECT 1'"]
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1'"]
       interval: 5s
       timeout: 5s
       retries: 15
+
+  redis:
+    image: redis:7-alpine
+    container_name: higen-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   db-init:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -22,13 +34,15 @@ services:
     depends_on:
       sqlserver:
         condition: service_healthy
+    environment:
+      - MSSQL_SA_PASSWORD=${MSSQL_SA_PASSWORD:-HigenAbsa@2026!}
     volumes:
       - ./backend-dotnet/database/01_init_schemas_and_tables.sql:/init.sql:ro
     command: >
       bash -c "
         echo 'Dang cho SQL Server san sang de khoi tao schema HigenAbsaDb...'
         for i in {1..30}; do
-          (/opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P 'HigenAbsa@2026!' -C -i /init.sql || /opt/mssql-tools/bin/sqlcmd -S sqlserver -U sa -P 'HigenAbsa@2026!' -i /init.sql) && echo 'Khoi tao HigenAbsaDb thanh cong!' && exit 0 || sleep 2
+          (/opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -i /init.sql || /opt/mssql-tools/bin/sqlcmd -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -i /init.sql) && echo 'Khoi tao HigenAbsaDb thanh cong!' && exit 0 || sleep 2
         done
         echo 'Loi ket noi khoi tao DB'
         exit 1
@@ -47,14 +61,25 @@ services:
     depends_on:
       sqlserver:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       db-init:
         condition: service_completed_successfully
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=HigenAbsaDb;User Id=sa;Password=HigenAbsa@2026!;TrustServerCertificate=True;MultipleActiveResultSets=true;
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
+      - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=HigenAbsaDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-HigenAbsa@2026!};TrustServerCertificate=True;MultipleActiveResultSets=true;
+      - ConnectionStrings__Redis=${REDIS_CONNECTION_STRING:-redis:6379}
+      - Jwt__SecretKey=${JWT_SECRET_KEY:-CHANGE_ME_IN_ENV_HIGEN_ABSA_SECRET_KEY_AT_LEAST_32_CHARS_2026}
+      - Cors__AllowedOrigins__0=${CORS_ALLOWED_ORIGIN_0:-http://localhost:5173}
+      - Cors__AllowedOrigins__1=${CORS_ALLOWED_ORIGIN_1:-http://localhost:3000}
+      - Lazada__AppKey=${LAZADA_APP_KEY:-}
+      - Lazada__AppSecret=${LAZADA_APP_SECRET:-}
+      - Lazada__CallbackUrl=${LAZADA_CALLBACK_URL:-}
       - Absa__ModelDir=/app/models
+      - Absa__BatchSize=8
     volumes:
       - ./ai-service/models/visobert_absa_v8:/app/models:ro
+      - dataprotection_keys:/home/app/.aspnet/DataProtection-Keys
 
   frontend:
     build:
@@ -70,3 +95,4 @@ services:
 
 volumes:
   mssql_data:
+  dataprotection_keys:

@@ -2,14 +2,12 @@ using System.Diagnostics;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Application.DTOs;
 using HigenAbsa.Modules.Inference.Application.Services;
-using HigenAbsa.Modules.Inference.Domain;
-using HigenAbsa.Modules.Inference.Infrastructure;
 
 namespace HigenAbsa.Modules.Inference.Endpoints;
 
@@ -18,8 +16,11 @@ namespace HigenAbsa.Modules.Inference.Endpoints;
 public class InferenceController(
     IInferenceService service,
     IServiceScopeFactory scopeFactory,
-    ILogger<InferenceController> logger) : ControllerBase
+    ILogger<InferenceController> logger,
+    IPredictionPersistenceQueue? persistenceQueue = null) : ControllerBase
 {
+    private readonly IServiceScopeFactory _scopeFactory = scopeFactory;
+
     [AllowAnonymous]
     [HttpGet("/health")]
     [HttpGet("/api/v1/inference/health")]
@@ -32,6 +33,7 @@ public class InferenceController(
         device = service.Device,
         batch_size = service.BatchSize,
         domain_overrides = !service.NoDomainOverrides,
+        queue_pending = persistenceQueue?.PendingCount ?? 0,
         database = "SQL Server",
     });
 
@@ -43,6 +45,7 @@ public class InferenceController(
 
     [HttpPost("/predict")]
     [HttpPost("/api/v1/inference/predict")]
+    [EnableRateLimiting("inference")]
     public async Task<IActionResult> Predict([FromBody] PredictRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Trim().Length == 0)
@@ -57,7 +60,7 @@ public class InferenceController(
             var results = await service.PredictManyAsync(texts, request.NoDomainOverrides);
             var prediction = results[0];
 
-            _ = Task.Run(() => SavePredictionToDbAsync(prediction));
+            EnqueueForPersistence(prediction);
 
             return Ok(new
             {
@@ -69,18 +72,20 @@ public class InferenceController(
         catch (Exception ex)
         {
             logger.LogError(ex, "Predict failed");
-            return StatusCode(500, new { detail = ex.Message });
+            return StatusCode(500, new { detail = "An error occurred during AI prediction." });
         }
     }
 
     [HttpPost("/predict/batch")]
     [HttpPost("/api/v1/inference/predict-batch")]
+    [EnableRateLimiting("inference")]
     public async Task<IActionResult> PredictBatch([FromBody] BatchPredictRequest request)
     {
-        if (request.Texts != null && request.Texts.Count > 100)
-        {
+        if (request.Texts == null || request.Texts.Count == 0)
+            return BadRequest(new { detail = "No non-empty text provided" });
+
+        if (request.Texts.Count > 100)
             return BadRequest(new { detail = $"Batch size exceeds maximum limit of 100 items (requested {request.Texts.Count})." });
-        }
 
         var texts = CleanTexts(request.Texts);
         if (texts == null) return BadRequest(new { detail = "No non-empty text provided" });
@@ -90,11 +95,8 @@ public class InferenceController(
         {
             var results = await service.PredictManyAsync(texts, request.NoDomainOverrides);
 
-            _ = Task.Run(async () =>
-            {
-                foreach (var res in results)
-                    await SavePredictionToDbAsync(res);
-            });
+            foreach (var res in results)
+                EnqueueForPersistence(res);
 
             return Ok(new
             {
@@ -107,11 +109,12 @@ public class InferenceController(
         catch (Exception ex)
         {
             logger.LogError(ex, "PredictBatch failed");
-            return StatusCode(500, new { detail = ex.Message });
+            return StatusCode(500, new { detail = "An error occurred during batch AI prediction." });
         }
     }
 
     [HttpPost("/api/infer")]
+    [EnableRateLimiting("inference")]
     public async Task<IActionResult> ApiInfer([FromBody] Dictionary<string, object?> payload)
     {
         var sw = Stopwatch.StartNew();
@@ -120,15 +123,15 @@ public class InferenceController(
         if (payload.ContainsKey("texts") && payload["texts"] is System.Text.Json.JsonElement textsEl)
         {
             var rawTexts = textsEl.EnumerateArray().Select(e => e.GetString() ?? "").ToList();
+            if (rawTexts.Count > 100)
+                return BadRequest(new { detail = $"Batch size exceeds maximum limit of 100 items (requested {rawTexts.Count})." });
+
             var texts = CleanTexts(rawTexts);
             if (texts == null) return BadRequest(new { detail = "No non-empty text provided" });
             var results = await service.PredictManyAsync(texts, noDomainOverrides);
 
-            _ = Task.Run(async () =>
-            {
-                foreach (var res in results)
-                    await SavePredictionToDbAsync(res);
-            });
+            foreach (var res in results)
+                EnqueueForPersistence(res);
 
             return Ok(new { results, elapsed_ms = (int)sw.ElapsedMilliseconds });
         }
@@ -139,12 +142,13 @@ public class InferenceController(
         if (singleTexts == null) return BadRequest(new { detail = "No non-empty text provided" });
         var result = await service.PredictManyAsync(singleTexts, noDomainOverrides);
 
-        _ = Task.Run(() => SavePredictionToDbAsync(result[0]));
+        EnqueueForPersistence(result[0]);
 
         return Ok(new { result = result[0], elapsed_ms = (int)sw.ElapsedMilliseconds });
     }
 
     [HttpPost("/api/v1/inference/upload-excel")]
+    [EnableRateLimiting("excel")]
     [ProducesResponseType(typeof(ExcelAnalysisResultDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UploadExcelReviewFile(
@@ -176,8 +180,23 @@ public class InferenceController(
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to process Excel upload: {FileName}", file.FileName);
-            return StatusCode(500, new { detail = $"Lỗi xử lý file Excel: {ex.Message}" });
+            return StatusCode(500, new { detail = "Đã xảy ra lỗi khi xử lý file Excel." });
         }
+    }
+
+    private void EnqueueForPersistence(PredictionResult prediction)
+    {
+        if (persistenceQueue != null)
+        {
+            if (!persistenceQueue.TryEnqueue(prediction))
+            {
+                logger.LogWarning("Prediction persistence queue rejected item (full/closed).");
+            }
+            return;
+        }
+
+        if (_scopeFactory == null) return;
+        logger.LogDebug("IPredictionPersistenceQueue not registered; skipping background persistence.");
     }
 
     private static List<string>? CleanTexts(IEnumerable<string> raw)
@@ -187,57 +206,5 @@ public class InferenceController(
             .Where(t => t.Length > 0)
             .ToList();
         return cleaned.Count > 0 ? cleaned : null;
-    }
-
-    private async Task SavePredictionToDbAsync(PredictionResult prediction)
-    {
-        try
-        {
-            using var scope = scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<InferenceDbContext>();
-
-            var reviewId = Guid.NewGuid();
-            var aiAnalysis = new ReviewAIAnalysis
-            {
-                ReviewId = reviewId,
-                OverallSentiment = prediction.OverallSentiment.Label,
-                SentimentScore = prediction.OverallSentiment.Score,
-                IsSpam = prediction.Spam,
-                IsIntentQa = prediction.IntentQa,
-                CustomerInsight = prediction.Insight?.CustomerInsight,
-                RootCause = prediction.Insight?.RootCause,
-                BusinessRecommendation = prediction.Insight?.BusinessRecommendation,
-                SuggestedSellerResponse = prediction.Insight?.SuggestedSellerResponse,
-                ModelVersion = "ViSoBERT-ABSA-v8",
-                ProcessedAt = DateTimeOffset.UtcNow
-            };
-            db.ReviewAIAnalyses.Add(aiAnalysis);
-
-            foreach (var a in prediction.AspectSentiments)
-            {
-                db.ReviewAspects.Add(new ReviewAspect
-                {
-                    ReviewId = reviewId,
-                    MacroCategory = a.Macro ?? Taxonomy.MicroToMacro.GetValueOrDefault(a.Micro, "OTHERS"),
-                    MicroAspect = a.Micro,
-                    Sentiment = a.Sentiment,
-                    AspectScore = a.AspectScore,
-                    AspectThreshold = a.AspectThreshold,
-                    SentimentScore = a.SentimentScore,
-                    SentimentThreshold = a.SentimentThreshold,
-                    EvidenceText = a.Evidence,
-                    EvidenceStart = a.EvidenceStart,
-                    EvidenceEnd = a.EvidenceEnd,
-                    EvidenceSource = a.EvidenceSource,
-                    OverrideReason = a.OverrideReason
-                });
-            }
-
-            await db.SaveChangesAsync();
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Async DB persistence skipped for prediction");
-        }
     }
 }

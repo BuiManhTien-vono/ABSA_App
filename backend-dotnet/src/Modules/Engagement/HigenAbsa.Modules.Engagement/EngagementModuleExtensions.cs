@@ -20,7 +20,10 @@ public static class EngagementModuleExtensions
 
         services.AddDbContext<EngagementDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", EngagementDbContext.SchemaName)));
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", EngagementDbContext.SchemaName);
+                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
+            }));
 
         services.AddScoped<IResponseService, ResponseService>();
         services.AddScoped<ITicketService, TicketService>();

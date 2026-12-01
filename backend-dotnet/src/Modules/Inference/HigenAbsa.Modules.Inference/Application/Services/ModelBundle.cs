@@ -37,6 +37,7 @@ public sealed class ModelBundle : IDisposable
     public float[] MacroThresholds { get; }
     public float[] MicroThresholds { get; }
     public float[] MicroSentimentThresholds { get; }
+    public bool IsReady => !_disposed && _session != null;
 
     public ModelBundle(AbsaOptions options, ILogger<ModelBundle> logger)
     {
@@ -71,11 +72,25 @@ public sealed class ModelBundle : IDisposable
         logger.LogInformation("Loading ONNX model from {Path} ({SizeMB:F1} MB)",
             onnxPath, new FileInfo(onnxPath).Length / (1024.0 * 1024.0));
 
-        var sessionOpts = new Microsoft.ML.OnnxRuntime.SessionOptions();
-        sessionOpts.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+        var intraThreads = options.IntraOpNumThreads > 0
+            ? options.IntraOpNumThreads
+            : Math.Max(1, Environment.ProcessorCount / 2);
+        var interThreads = Math.Max(1, options.InterOpNumThreads);
+
+        var sessionOpts = new Microsoft.ML.OnnxRuntime.SessionOptions
+        {
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+            IntraOpNumThreads = intraThreads,
+            InterOpNumThreads = interThreads,
+            EnableMemoryPattern = true,
+            EnableCpuMemArena = true
+        };
         _session = new InferenceSession(onnxPath, sessionOpts);
 
-        logger.LogInformation("Model loaded. Inputs: {Inputs}", string.Join(", ", _session.InputNames));
+        logger.LogInformation(
+            "Model loaded. Inputs: {Inputs} | IntraOpThreads={Intra}, InterOpThreads={Inter}, BatchSize={Batch}",
+            string.Join(", ", _session.InputNames), intraThreads, interThreads, options.BatchSize);
     }
 
     /// <summary>

@@ -1,9 +1,11 @@
-# Multi-stage build cho .NET Modular Monolith WebApi
+# Multi-stage build cho .NET 10 Modular Monolith WebApi (Non-root hardened)
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
-# Copy toàn bộ solution và các csproj để restore layer cache
+# Copy solution, Central Package Management và các csproj để tối ưu layer cache
 COPY ["HigenAbsa.slnx", "./"]
+COPY ["Directory.Build.props", "./"]
+COPY ["Directory.Packages.props", "./"]
 COPY ["src/Host/HigenAbsa.WebApi/HigenAbsa.WebApi.csproj", "src/Host/HigenAbsa.WebApi/"]
 COPY ["src/Shared/HigenAbsa.SharedKernel/HigenAbsa.SharedKernel.csproj", "src/Shared/HigenAbsa.SharedKernel/"]
 COPY ["src/Infrastructure/HigenAbsa.Infrastructure/HigenAbsa.Infrastructure.csproj", "src/Infrastructure/HigenAbsa.Infrastructure/"]
@@ -22,8 +24,16 @@ RUN dotnet publish "HigenAbsa.WebApi.csproj" -c Release -o /app/publish /p:UseAp
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
+
 COPY --from=build /app/publish .
+
 ENV ASPNETCORE_URLS=http://+:5058
 EXPOSE 5058
-ENTRYPOINT ["dotnet", "HigenAbsa.WebApi.dll"]
 
+# Chạy container với quyền non-root mặc định của .NET runtime image
+USER $APP_UID
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/5058 && printf "GET /health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && grep -q "200 OK" <&3'
+
+ENTRYPOINT ["dotnet", "HigenAbsa.WebApi.dll"]
