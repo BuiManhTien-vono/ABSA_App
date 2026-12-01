@@ -7,7 +7,10 @@ public class AbsaOptions
     public const string SectionName = "Absa";
     public string ModelDir { get; set; } = "../../../ai-service/models/visobert_absa_v8";
     public string Device { get; set; } = "cpu";
-    public int BatchSize { get; set; } = 1;
+    public int BatchSize { get; set; } = 8;
+    public int IntraOpNumThreads { get; set; } = 0;
+    public int InterOpNumThreads { get; set; } = 1;
+    public int MaxConcurrency { get; set; } = 1;
     public bool NoDomainOverrides { get; set; } = false;
 }
 
@@ -26,4 +29,3 @@ public class BatchPredictRequest
 
     public bool? NoDomainOverrides { get; set; }
 }
-

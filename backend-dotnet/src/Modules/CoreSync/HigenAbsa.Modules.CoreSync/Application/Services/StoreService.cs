@@ -5,6 +5,7 @@ using HigenAbsa.Modules.CoreSync.Infrastructure;
 using HigenAbsa.SharedKernel.Common;
 using HigenAbsa.SharedKernel.Contracts;
 using HigenAbsa.SharedKernel.Events;
+using HigenAbsa.SharedKernel.Security;
 
 namespace HigenAbsa.Modules.CoreSync.Application.Services;
 
@@ -23,8 +24,11 @@ public interface IStoreService
 public class StoreService(
     CoreSyncDbContext db,
     IInMemoryEventBus eventBus,
-    IInferenceLookupContract inferenceLookup) : IStoreService
+    IInferenceLookupContract inferenceLookup,
+    ISecretProtector? secretProtector = null) : IStoreService
 {
+    private readonly ISecretProtector _secretProtector = secretProtector ?? PassThroughSecretProtector.Instance;
+    private readonly IInferenceLookupContract _inferenceLookup = inferenceLookup;
     public async Task<List<PlatformDto>> GetPlatformsAsync()
     {
         return await db.Platforms
@@ -124,10 +128,10 @@ public class StoreService(
         {
             Id = Guid.NewGuid(),
             PlatformId = request.PlatformId,
-            StoreName = request.StoreName.Trim(),
-            StoreCodeOnPlatform = request.StoreCodeOnPlatform.Trim(),
-            AccessToken = request.AccessToken,
-            RefreshToken = request.RefreshToken,
+            StoreName = (request.StoreName ?? "").Trim(),
+            StoreCodeOnPlatform = (request.StoreCodeOnPlatform ?? "").Trim(),
+            AccessToken = _secretProtector.Protect(request.AccessToken),
+            RefreshToken = _secretProtector.Protect(request.RefreshToken),
             Status = "CONNECTED",
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
@@ -151,10 +155,10 @@ public class StoreService(
             store.StoreCodeOnPlatform = request.StoreCodeOnPlatform.Trim();
 
         if (request.AccessToken != null)
-            store.AccessToken = request.AccessToken;
+            store.AccessToken = _secretProtector.Protect(request.AccessToken);
 
         if (request.RefreshToken != null)
-            store.RefreshToken = request.RefreshToken;
+            store.RefreshToken = _secretProtector.Protect(request.RefreshToken);
 
         if (!string.IsNullOrWhiteSpace(request.Status))
             store.Status = request.Status.ToUpper();
@@ -212,7 +216,7 @@ public class StoreService(
             PlatformId = platform.Id,
             StoreName = "Lazada Flagship Store - HIGEN Official VN",
             StoreCodeOnPlatform = mockStoreCode,
-            AccessToken = "mock_lazada_access_token_889900",
+            AccessToken = _secretProtector.Protect("mock_lazada_access_token_889900"),
             Status = "CONNECTED",
             LastSyncedAt = DateTimeOffset.UtcNow,
             CreatedAt = DateTimeOffset.UtcNow,

@@ -8,6 +8,7 @@ using HigenAbsa.Modules.CoreSync.Domain;
 using HigenAbsa.Modules.CoreSync.Infrastructure;
 using HigenAbsa.SharedKernel.Contracts;
 using HigenAbsa.SharedKernel.Events;
+using HigenAbsa.SharedKernel.Security;
 
 namespace HigenAbsa.Modules.CoreSync.Application.Services;
 
@@ -97,6 +98,7 @@ public class LazadaAuthService(
         parameters.Add("sign", sign);
 
         string requestUrl = $"{options.AuthBaseUrl.TrimEnd('/')}{apiPath}";
+        logger.LogInformation("Requesting Lazada OAuth access token via {Path}", apiPath);
         using var content = new FormUrlEncodedContent(parameters);
         var response = await httpClient.PostAsync(requestUrl, content);
         string responseString = await response.Content.ReadAsStringAsync();
@@ -130,6 +132,7 @@ public class LazadaAuthService(
         parameters.Add("sign", sign);
 
         string requestUrl = $"{options.AuthBaseUrl.TrimEnd('/')}{apiPath}";
+        logger.LogInformation("Requesting Lazada OAuth access token via {Path}", apiPath);
         using var content = new FormUrlEncodedContent(parameters);
         var response = await httpClient.PostAsync(requestUrl, content);
         string responseString = await response.Content.ReadAsStringAsync();
@@ -165,8 +168,10 @@ public class LazadaApiService(
     CoreSyncDbContext db,
     IInMemoryEventBus eventBus,
     IInferenceLookupContract inferenceLookup,
-    ILogger<LazadaApiService> logger) : ILazadaApiService
+    ILogger<LazadaApiService> logger,
+    ISecretProtector? secretProtector = null) : ILazadaApiService
 {
+    private readonly ISecretProtector _secretProtector = secretProtector ?? PassThroughSecretProtector.Instance;
     public async Task<LazadaReviewListResponse> GetProductReviewListAsync(
         string accessToken,
         long? itemId = null,
@@ -221,13 +226,19 @@ public class LazadaApiService(
         if (string.IsNullOrWhiteSpace(store.AccessToken))
             throw new InvalidOperationException($"Store '{store.StoreName}' does not have an active Access Token.");
 
+        var plainAccessToken = _secretProtector.Unprotect(store.AccessToken)
+            ?? throw new InvalidOperationException($"Store '{store.StoreName}' Access Token could not be decrypted.");
+
+        logger.LogInformation("Starting Lazada review sync for store {StoreId} ({StoreName}), maxPages={MaxPages}",
+            store.Id, store.StoreName, maxPages);
+
         int syncedCount = 0;
         int skippedCount = 0;
         var savedReviews = new List<ReviewListDto>();
 
         for (int page = 1; page <= maxPages; page++)
         {
-            var lazadaResult = await GetProductReviewListAsync(store.AccessToken, pageNo: page, pageSize: 20);
+            var lazadaResult = await GetProductReviewListAsync(plainAccessToken, pageNo: page, pageSize: 20);
             if (lazadaResult.Code != "0" || lazadaResult.Data?.Items == null || lazadaResult.Data.Items.Count == 0)
                 break;
 

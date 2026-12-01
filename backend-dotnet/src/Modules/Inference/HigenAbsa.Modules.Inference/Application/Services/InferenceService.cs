@@ -1,16 +1,17 @@
 
 
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-
-
-
 
 namespace HigenAbsa.Modules.Inference.Application.Services;
 
 public sealed class InferenceService : IInferenceService, IDisposable
 {
+    public const string ActivitySourceName = "HigenAbsa.Inference";
+    private static readonly ActivitySource ActivitySource = new(ActivitySourceName);
+
     private readonly ModelBundle _model;
-    private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly SemaphoreSlim _lock;
     private bool _disposed;
 
     public string ModelDir { get; }
@@ -25,21 +26,28 @@ public sealed class InferenceService : IInferenceService, IDisposable
         _model = model;
         ModelDir = options.ModelDir;
         Device = options.Device;
-        BatchSize = options.BatchSize;
+        BatchSize = Math.Max(1, options.BatchSize);
         NoDomainOverrides = options.NoDomainOverrides;
+        var maxConcurrency = Math.Clamp(options.MaxConcurrency, 1, 8);
+        _lock = new SemaphoreSlim(maxConcurrency, maxConcurrency);
     }
 
     public async Task<List<PredictionResult>> PredictManyAsync(
         IReadOnlyList<string> texts,
         bool? noDomainOverrides = null)
     {
+        using var activity = ActivitySource.StartActivity("onnx.predict_many", ActivityKind.Internal);
+        activity?.SetTag("inference.text_count", texts.Count);
+        activity?.SetTag("inference.batch_size", BatchSize);
+        activity?.SetTag("inference.model", ModelNameStr);
+
         var cleaned = texts.Select(TextUtils.CleanText).ToList();
         bool disableOverrides = noDomainOverrides ?? NoDomainOverrides;
 
         await _lock.WaitAsync();
         try
         {
-            var results = new List<PredictionResult>();
+            var results = new List<PredictionResult>(cleaned.Count);
             int count = cleaned.Count;
             for (int start = 0; start < count; start += BatchSize)
             {

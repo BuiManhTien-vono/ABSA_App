@@ -1,15 +1,24 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 
 namespace HigenAbsa.WebApi.Middleware;
 
 /// <summary>
-/// Middleware xử lý ngoại lệ tập trung cho toàn bộ hệ thống Backend Modular Monolith.
+/// Middleware xử lý ngoại lệ tập trung theo chuẩn RFC 7807 (ProblemDetails).
+/// Tự động ẩn thông tin ngoại lệ nhạy cảm trên môi trường Production.
 /// </summary>
 public sealed class GlobalExceptionMiddleware(
     RequestDelegate next,
-    ILogger<GlobalExceptionMiddleware> logger)
+    ILogger<GlobalExceptionMiddleware> logger,
+    IHostEnvironment environment)
 {
+    private static readonly JsonSerializerOptions SerializerOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+    };
+
     public async Task InvokeAsync(HttpContext context)
     {
         try
@@ -18,27 +27,33 @@ public sealed class GlobalExceptionMiddleware(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Ngoại lệ chưa xử lý tại đường dẫn {Path}", context.Request.Path);
+            var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
+            logger.LogError(ex, "Unhandled exception at {Method} {Path} (TraceId: {TraceId})",
+                context.Request.Method, context.Request.Path, traceId);
 
-            context.Response.ContentType = "application/json";
+            if (context.Response.HasStarted)
+                throw;
+
+            context.Response.ContentType = "application/problem+json";
             context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
 
-            var response = new
+            var problem = new ProblemDetails
             {
-                status = context.Response.StatusCode,
-                error = "INTERNAL_SERVER_ERROR",
-                message = "Đã xảy ra lỗi hệ thống trong quá trình xử lý yêu cầu.",
-                detail = ex.Message,
-                timestamp = DateTimeOffset.UtcNow
+                Type = "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                Title = "Internal Server Error",
+                Status = context.Response.StatusCode,
+                Detail = environment.IsDevelopment()
+                    ? ex.Message
+                    : "Đã xảy ra lỗi hệ thống trong quá trình xử lý yêu cầu.",
+                Instance = context.Request.Path
             };
 
-            var json = JsonSerializer.Serialize(response, new JsonSerializerOptions
-            {
-                PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
-            });
+            problem.Extensions["error"] = "INTERNAL_SERVER_ERROR";
+            problem.Extensions["trace_id"] = traceId;
+            problem.Extensions["timestamp"] = DateTimeOffset.UtcNow;
 
+            var json = JsonSerializer.Serialize(problem, SerializerOptions);
             await context.Response.WriteAsync(json);
         }
     }
 }
-

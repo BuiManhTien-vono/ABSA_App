@@ -20,17 +20,27 @@ public static class CoreSyncModuleExtensions
 
         services.AddDbContext<CoreSyncDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
-                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null)));
-
-        services.AddHttpClient();
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", CoreSyncDbContext.SchemaName);
+                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
+            }));
 
         var lazadaOptions = configuration.GetSection(LazadaOptions.SectionName).Get<LazadaOptions>()
             ?? new LazadaOptions();
         services.AddSingleton(lazadaOptions);
 
         services.AddSingleton<ILazadaSignatureService, LazadaSignatureService>();
-        services.AddScoped<ILazadaAuthService, LazadaAuthService>();
-        services.AddScoped<ILazadaApiService, LazadaApiService>();
+
+        // Typed HttpClients với chuẩn Microsoft.Extensions.Http.Resilience (Polly Retry, Circuit Breaker, Timeout)
+        services.AddHttpClient<ILazadaAuthService, LazadaAuthService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        }).AddStandardResilienceHandler();
+
+        services.AddHttpClient<ILazadaApiService, LazadaApiService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).AddStandardResilienceHandler();
 
         services.AddScoped<IStoreService, StoreService>();
         services.AddScoped<IProductService, ProductService>();

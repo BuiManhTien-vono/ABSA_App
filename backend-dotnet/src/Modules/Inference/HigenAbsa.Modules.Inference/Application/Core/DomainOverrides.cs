@@ -146,6 +146,32 @@ public static class DomainOverrides
     // Public API
     // -----------------------------------------------------------------------
 
+    private static readonly Regex VietnameseNegationPrefixPattern = new(
+        @"(?:\b(?:không|khong|ko|k|chưa|chua|chẳng|chang|đâu\s+có|dau\s+co)(?:\s+(?:hề|he|bị|bi|thấy|thay|có|co)){0,2}\s*)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex NegatedDamageInsideMatchPattern = new(
+        @"\b(?:không|khong|ko|k|chưa|chua|chẳng|chang)(?:\s+(?:hề|he|bị|bi|thấy|thay|có|co)){0,2}\s+(?:móp|mop|méo|meo|rách|rach|nứt|nut|vỡ|vo|bể|be|trầy|tray|xước|xuoc|phồng|phong|xì|xi|lỗi|loi|hỏng|hong)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static bool IsNegatedNegativeCue(string text, int clauseStart, Match match)
+    {
+        // Case 1: Negation precedes the matched negative cue within the same clause (e.g., "không bị móp", "không hề móp méo", "chưa thấy rách")
+        int prefixStart = Math.Max(clauseStart, match.Index - 24);
+        if (match.Index > prefixStart)
+        {
+            var before = text[prefixStart..match.Index];
+            if (VietnameseNegationPrefixPattern.IsMatch(before))
+                return true;
+        }
+
+        // Case 2: Negation is embedded inside a broad match (e.g., "hộp không hề móp")
+        if (NegatedDamageInsideMatchPattern.IsMatch(match.Value))
+            return true;
+
+        return false;
+    }
+
     private static bool HasMixedAuthContext(string text) =>
         PositiveCuePattern.IsMatch(text) && ContrastPattern.IsMatch(text);
 
@@ -197,6 +223,8 @@ public static class DomainOverrides
             var m = rule.Pattern.Match(text);
             if (!m.Success) continue;
             var (start, end, evidence) = TextUtils.ClauseSpanForMatch(text, m.Index, m.Index + m.Length);
+            if (rule.Sentiment == "NEG" && IsNegatedNegativeCue(text, start, m))
+                continue;
             var cue = m.Value.Trim();
             overrides.Add(new OverrideEntry
             {

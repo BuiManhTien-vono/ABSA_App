@@ -24,7 +24,10 @@ public static class InferenceModuleExtensions
 
         services.AddDbContext<InferenceDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
-                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null)));
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", InferenceDbContext.SchemaName);
+                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
+            }));
 
         var absaOptions = configuration.GetSection(AbsaOptions.SectionName).Get<AbsaOptions>()
             ?? new AbsaOptions();
@@ -46,6 +49,9 @@ public static class InferenceModuleExtensions
         services.AddSingleton(absaOptions);
         services.AddSingleton<ModelBundle>();
         services.AddSingleton<IInferenceService, InferenceService>();
+        services.AddSingleton<PredictionPersistenceQueue>();
+        services.AddSingleton<IPredictionPersistenceQueue>(sp => sp.GetRequiredService<PredictionPersistenceQueue>());
+        services.AddHostedService<PredictionPersistenceWorker>();
         services.AddScoped<IExcelAnalysisService, ExcelAnalysisService>();
 
         services.AddScoped<IInferenceLookupContract, InferenceLookupService>();

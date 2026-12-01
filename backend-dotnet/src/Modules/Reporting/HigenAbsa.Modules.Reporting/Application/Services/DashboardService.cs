@@ -1,12 +1,23 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using HigenAbsa.Modules.Reporting.Application.DTOs;
 using HigenAbsa.Modules.Reporting.Infrastructure;
 
 namespace HigenAbsa.Modules.Reporting.Application.Services;
 
-public class DashboardService(ReportingDbContext db) : IDashboardService
+public class DashboardService(
+    ReportingDbContext db,
+    IMemoryCache? cache = null) : IDashboardService
 {
-    public async Task<DashboardKpiDto> GetKpiAsync(DateTime? dateFrom, DateTime? dateTo)
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(30);
+
+    public Task<DashboardKpiDto> GetKpiAsync(DateTime? dateFrom, DateTime? dateTo)
+    {
+        var cacheKey = $"dashboard:kpi:{dateFrom:O}:{dateTo:O}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeKpiAsync(dateFrom, dateTo));
+    }
+
+    private async Task<DashboardKpiDto> ComputeKpiAsync(DateTime? dateFrom, DateTime? dateTo)
     {
         var now = DateTimeOffset.UtcNow;
         var todayStart = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
@@ -17,8 +28,8 @@ public class DashboardService(ReportingDbContext db) : IDashboardService
         if (dateTo.HasValue) reviewsQuery = reviewsQuery.Where(r => r.ReviewCreatedAt <= dateTo.Value);
 
         var totalReviews = await reviewsQuery.CountAsync();
-        var todayReviews = await db.ReadReviews.CountAsync(r => r.ReviewCreatedAt >= todayStart);
-        var yesterdayReviews = await db.ReadReviews.CountAsync(r =>
+        var todayReviews = await db.ReadReviews.AsNoTracking().CountAsync(r => r.ReviewCreatedAt >= todayStart);
+        var yesterdayReviews = await db.ReadReviews.AsNoTracking().CountAsync(r =>
             r.ReviewCreatedAt >= yesterdayStart && r.ReviewCreatedAt < todayStart);
 
         var todayChangePercent = yesterdayReviews > 0
@@ -43,9 +54,9 @@ public class DashboardService(ReportingDbContext db) : IDashboardService
         // Previous period POS comparison
         var prevWeekStart = now.AddDays(-14);
         var prevWeekEnd = now.AddDays(-7);
-        var prevPosCount = await db.ReadAnalyses.CountAsync(a =>
+        var prevPosCount = await db.ReadAnalyses.AsNoTracking().CountAsync(a =>
             a.OverallSentiment == "POS" && a.ProcessedAt >= prevWeekStart && a.ProcessedAt < prevWeekEnd);
-        var currPosCount = await db.ReadAnalyses.CountAsync(a =>
+        var currPosCount = await db.ReadAnalyses.AsNoTracking().CountAsync(a =>
             a.OverallSentiment == "POS" && a.ProcessedAt >= prevWeekEnd);
         var posChangePercent = prevPosCount > 0
             ? Math.Round(100.0 * (currPosCount - prevPosCount) / prevPosCount, 1) : 0;
@@ -59,44 +70,84 @@ public class DashboardService(ReportingDbContext db) : IDashboardService
             NeuPercent = totalAnalyzed > 0 ? Math.Round(100.0 * neuCount / totalAnalyzed, 1) : 0,
             NegPercent = totalAnalyzed > 0 ? Math.Round(100.0 * negCount / totalAnalyzed, 1) : 0,
             PosChangePercent = posChangePercent,
-            TotalProducts = await db.ReadProducts.CountAsync(),
-            ConnectedStores = await db.ReadStores.CountAsync(s => s.Status == "CONNECTED"),
-            OpenTickets = await db.ReadTickets.CountAsync(t => t.Status == "OPEN" || t.Status == "IN_PROGRESS")
+            TotalProducts = await db.ReadProducts.AsNoTracking().CountAsync(),
+            ConnectedStores = await db.ReadStores.AsNoTracking().CountAsync(s => s.Status == "CONNECTED"),
+            OpenTickets = await db.ReadTickets.AsNoTracking().CountAsync(t => t.Status == "OPEN" || t.Status == "IN_PROGRESS")
         };
     }
 
-    public async Task<List<SentimentTrendDto>> GetSentimentTrendAsync(
+    public Task<List<SentimentTrendDto>> GetSentimentTrendAsync(
+        DateTime? dateFrom, DateTime? dateTo, string groupBy)
+    {
+        var cacheKey = $"dashboard:trend:{dateFrom:O}:{dateTo:O}:{groupBy}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeSentimentTrendAsync(dateFrom, dateTo, groupBy));
+    }
+
+    private async Task<List<SentimentTrendDto>> ComputeSentimentTrendAsync(
         DateTime? dateFrom, DateTime? dateTo, string groupBy)
     {
         var from = dateFrom.HasValue ? new DateTimeOffset(dateFrom.Value, TimeSpan.Zero) : DateTimeOffset.UtcNow.AddDays(-30);
         var to = dateTo.HasValue ? new DateTimeOffset(dateTo.Value, TimeSpan.Zero) : DateTimeOffset.UtcNow;
 
-        var analyses = await db.ReadAnalyses.AsNoTracking()
+        // Đẩy nhóm theo ngày (Year/Month/Day + Sentiment) xuống SQL thay vì kéo toàn bộ bản ghi lên RAM
+        var dailyBuckets = await db.ReadAnalyses.AsNoTracking()
             .Where(a => a.ProcessedAt >= from && a.ProcessedAt <= to)
-            .Select(a => new { a.ProcessedAt, a.OverallSentiment })
+            .GroupBy(a => new
+            {
+                a.ProcessedAt.Year,
+                a.ProcessedAt.Month,
+                a.ProcessedAt.Day,
+                a.OverallSentiment
+            })
+            .Select(g => new
+            {
+                g.Key.Year,
+                g.Key.Month,
+                g.Key.Day,
+                Sentiment = g.Key.OverallSentiment,
+                Count = g.Count()
+            })
             .ToListAsync();
 
-        var grouped = analyses.GroupBy(a => groupBy.ToLowerInvariant() switch
+        var mode = (groupBy ?? "day").ToLowerInvariant();
+        var grouped = dailyBuckets.GroupBy(b =>
         {
-            "week" => a.ProcessedAt.Date.AddDays(-(int)a.ProcessedAt.DayOfWeek).ToString("yyyy-MM-dd"),
-            "month" => a.ProcessedAt.ToString("yyyy-MM"),
-            _ => a.ProcessedAt.ToString("yyyy-MM-dd")
+            var date = new DateTime(b.Year, b.Month, b.Day, 0, 0, 0, DateTimeKind.Utc);
+            return mode switch
+            {
+                "week" => date.AddDays(-(int)date.DayOfWeek).ToString("yyyy-MM-dd"),
+                "month" => date.ToString("yyyy-MM"),
+                _ => date.ToString("yyyy-MM-dd")
+            };
         });
 
         return grouped
-            .Select(g => new SentimentTrendDto
+            .Select(g =>
             {
-                Date = g.Key,
-                PosCount = g.Count(x => x.OverallSentiment == "POS"),
-                NeuCount = g.Count(x => x.OverallSentiment == "NEU"),
-                NegCount = g.Count(x => x.OverallSentiment == "NEG"),
-                TotalCount = g.Count()
+                int pos = g.Where(x => x.Sentiment == "POS").Sum(x => x.Count);
+                int neu = g.Where(x => x.Sentiment == "NEU").Sum(x => x.Count);
+                int neg = g.Where(x => x.Sentiment == "NEG").Sum(x => x.Count);
+                return new SentimentTrendDto
+                {
+                    Date = g.Key,
+                    PosCount = pos,
+                    NeuCount = neu,
+                    NegCount = neg,
+                    TotalCount = g.Sum(x => x.Count)
+                };
             })
             .OrderBy(t => t.Date)
             .ToList();
     }
 
-    public async Task<List<PlatformDistributionDto>> GetPlatformDistributionAsync(
+    public Task<List<PlatformDistributionDto>> GetPlatformDistributionAsync(
+        DateTime? dateFrom, DateTime? dateTo)
+    {
+        var cacheKey = $"dashboard:platform-dist:{dateFrom:O}:{dateTo:O}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputePlatformDistributionAsync(dateFrom, dateTo));
+    }
+
+    private async Task<List<PlatformDistributionDto>> ComputePlatformDistributionAsync(
         DateTime? dateFrom, DateTime? dateTo)
     {
         var query = from r in db.ReadReviews.AsNoTracking()
@@ -123,40 +174,60 @@ public class DashboardService(ReportingDbContext db) : IDashboardService
         }).OrderByDescending(d => d.ReviewCount).ToList();
     }
 
-    public async Task<List<NegativeSpikeDto>> GetNegativeSpikesAsync(int days)
+    public Task<List<NegativeSpikeDto>> GetNegativeSpikesAsync(int days)
     {
-        var since = DateTimeOffset.UtcNow.AddDays(-Math.Clamp(days, 1, 365));
+        var clampedDays = Math.Clamp(days, 1, 365);
+        var cacheKey = $"dashboard:neg-spikes:{clampedDays}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeNegativeSpikesAsync(clampedDays));
+    }
 
-        var negQuery = from a in db.ReadAnalyses.AsNoTracking()
-                       join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
-                       join p in db.ReadProducts.AsNoTracking() on r.ProductId equals p.Id
-                       join s in db.ReadStores.AsNoTracking() on r.StoreId equals s.Id
-                       where a.OverallSentiment == "NEG" && a.ProcessedAt >= since && r.ProductId != null
-                       select new { ProductId = p.Id, ProductName = p.Name, StoreName = s.StoreName };
+    private async Task<List<NegativeSpikeDto>> ComputeNegativeSpikesAsync(int days)
+    {
+        var since = DateTimeOffset.UtcNow.AddDays(-days);
 
-        var negList = await negQuery.ToListAsync();
-
-        var grouped = negList
-            .GroupBy(x => new { x.ProductId, x.ProductName, x.StoreName })
-            .Select(g => new NegativeSpikeDto
+        // 1. Nhóm trực tiếp dưới DB lấy top 10 sản phẩm có nhiều đánh giá tiêu cực nhất
+        var topNegative = await (
+            from a in db.ReadAnalyses.AsNoTracking()
+            join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
+            join p in db.ReadProducts.AsNoTracking() on r.ProductId equals p.Id
+            join s in db.ReadStores.AsNoTracking() on r.StoreId equals s.Id
+            where a.OverallSentiment == "NEG" && a.ProcessedAt >= since && r.ProductId != null
+            group a by new { ProductId = p.Id, ProductName = p.Name, StoreName = s.StoreName } into g
+            orderby g.Count() descending
+            select new
             {
-                ProductId = g.Key.ProductId,
-                ProductName = g.Key.ProductName,
-                StoreName = g.Key.StoreName,
-                NegCount = g.Count(),
-                TotalReviews = db.ReadReviews.Count(r => r.ProductId == g.Key.ProductId && r.ReviewCreatedAt >= since)
+                g.Key.ProductId,
+                g.Key.ProductName,
+                g.Key.StoreName,
+                NegCount = g.Count()
             })
-            .OrderByDescending(s => s.NegCount)
             .Take(10)
-            .ToList();
+            .ToListAsync();
 
-        foreach (var item in grouped)
+        if (topNegative.Count == 0)
+            return [];
+
+        // 2. Truy vấn theo lô 1 lần duy nhất cho tổng số đánh giá của top 10 sản phẩm (khắc phục lỗi N+1 query)
+        var productIds = topNegative.Select(x => (Guid?)x.ProductId).Distinct().ToList();
+        var totalsByProduct = await db.ReadReviews.AsNoTracking()
+            .Where(r => r.ProductId != null && productIds.Contains(r.ProductId) && r.ReviewCreatedAt >= since)
+            .GroupBy(r => r.ProductId!.Value)
+            .Select(g => new { ProductId = g.Key, Total = g.Count() })
+            .ToDictionaryAsync(x => x.ProductId, x => x.Total);
+
+        return topNegative.Select(item =>
         {
-            item.NegPercent = item.TotalReviews > 0
-                ? Math.Round(100.0 * item.NegCount / item.TotalReviews, 1) : 0;
-        }
-
-        return grouped;
+            var total = totalsByProduct.GetValueOrDefault(item.ProductId, 0);
+            return new NegativeSpikeDto
+            {
+                ProductId = item.ProductId,
+                ProductName = item.ProductName,
+                StoreName = item.StoreName,
+                NegCount = item.NegCount,
+                TotalReviews = total,
+                NegPercent = total > 0 ? Math.Round(100.0 * item.NegCount / total, 1) : 0
+            };
+        }).ToList();
     }
 
     public async Task<List<RecentReviewDto>> GetRecentReviewsAsync(int count)
@@ -202,7 +273,13 @@ public class DashboardService(ReportingDbContext db) : IDashboardService
         }).ToList();
     }
 
-    public async Task<List<AspectSummaryDto>> GetAspectSummaryAsync(Guid? storeId = null)
+    public Task<List<AspectSummaryDto>> GetAspectSummaryAsync(Guid? storeId = null)
+    {
+        var cacheKey = $"dashboard:aspects:{storeId}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeAspectSummaryAsync(storeId));
+    }
+
+    private async Task<List<AspectSummaryDto>> ComputeAspectSummaryAsync(Guid? storeId)
     {
         var query = from a in db.ReadAspects.AsNoTracking()
                     join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
@@ -213,7 +290,7 @@ public class DashboardService(ReportingDbContext db) : IDashboardService
             query = query.Where(x => x.StoreId == storeId.Value);
         }
 
-        var aspects = await query
+        return await query
             .GroupBy(a => new { a.MacroCategory, a.MicroAspect })
             .Select(g => new AspectSummaryDto
             {
@@ -227,8 +304,18 @@ public class DashboardService(ReportingDbContext db) : IDashboardService
             .OrderByDescending(a => a.TotalMentions)
             .Take(15)
             .ToListAsync();
+    }
 
-        return aspects;
+    private async Task<T> GetOrCreateCachedAsync<T>(string key, Func<Task<T>> factory)
+    {
+        if (cache == null)
+            return await factory();
+
+        if (cache.TryGetValue(key, out T? cached) && cached is not null)
+            return cached;
+
+        var value = await factory();
+        cache.Set(key, value, CacheTtl);
+        return value;
     }
 }
-

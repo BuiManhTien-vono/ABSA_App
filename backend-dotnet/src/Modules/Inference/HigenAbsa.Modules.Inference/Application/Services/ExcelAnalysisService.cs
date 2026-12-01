@@ -25,6 +25,8 @@ public class ExcelAnalysisService(
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
 
+        logger.LogInformation("Processing Excel/CSV review analysis stream: {FileName} (saveToDb={SaveToDb})", fileName, saveToDb);
+
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
         string ext = Path.GetExtension(fileName).ToLowerInvariant();

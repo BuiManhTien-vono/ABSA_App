@@ -20,7 +20,10 @@ public static class ReportingModuleExtensions
 
         services.AddDbContext<ReportingDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
-                sql.MigrationsHistoryTable("__EFMigrationsHistory", ReportingDbContext.SchemaName)));
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory", ReportingDbContext.SchemaName);
+                sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
+            }));
 
         services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IDashboardService, DashboardService>();

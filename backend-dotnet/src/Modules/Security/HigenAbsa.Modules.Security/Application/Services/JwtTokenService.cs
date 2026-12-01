@@ -26,7 +26,12 @@ public class JwtTokenService : IJwtTokenService
     public JwtTokenService(IConfiguration config)
     {
         _config = config;
-        _secretKey = _config["Jwt:SecretKey"] ?? "HIGEN_ABSA_ENTERPRISE_SECRET_KEY_MUST_BE_AT_LEAST_32_BYTES_LONG_2026";
+        _secretKey = _config["Jwt:SecretKey"] ?? "";
+        if (Encoding.UTF8.GetByteCount(_secretKey) < 32)
+        {
+            throw new InvalidOperationException(
+                "Jwt:SecretKey is missing or shorter than 32 bytes. Configure Jwt:SecretKey via appsettings.Development.json, User Secrets, or environment variables.");
+        }
         _issuer = _config["Jwt:Issuer"] ?? "HigenAbsaApi";
         _audience = _config["Jwt:Audience"] ?? "HigenAbsaApp";
         _expirationMinutes = int.TryParse(_config["Jwt:AccessTokenExpirationMinutes"], out var m) ? m : 60;

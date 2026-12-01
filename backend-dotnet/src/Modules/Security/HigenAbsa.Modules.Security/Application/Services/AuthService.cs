@@ -1,7 +1,10 @@
-using System.Collections.Concurrent;
+using System.Text.Json;
 using BCrypt.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 using HigenAbsa.Modules.Security.Application.DTOs;
 using HigenAbsa.Modules.Security.Domain;
 using HigenAbsa.Modules.Security.Infrastructure;
@@ -29,24 +32,30 @@ public interface IAuthService
 
 public class AuthService : IAuthService
 {
-    private static readonly ConcurrentDictionary<string, (int FailedCount, DateTimeOffset? LockoutEnd)> _loginAttempts = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxFailedAttempts = 5;
+    private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+
+    private sealed record LoginAttemptState(int FailedCount, DateTimeOffset? LockoutEnd);
 
     private readonly SecurityDbContext _dbContext;
     private readonly IJwtTokenService _jwtTokenService;
     private readonly IInMemoryEventBus _eventBus;
     private readonly IConfiguration _config;
+    private readonly IDistributedCache _cache;
     private readonly int _refreshTokenExpirationDays;
 
     public AuthService(
         SecurityDbContext dbContext,
         IJwtTokenService jwtTokenService,
         IInMemoryEventBus eventBus,
-        IConfiguration config)
+        IConfiguration config,
+        IDistributedCache? cache = null)
     {
         _dbContext = dbContext;
         _jwtTokenService = jwtTokenService;
         _eventBus = eventBus;
         _config = config;
+        _cache = cache ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
         _refreshTokenExpirationDays = int.TryParse(_config["Jwt:RefreshTokenExpirationDays"], out var d) ? d : 7;
     }
 
@@ -109,13 +118,13 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponse> LoginAsync(LoginRequest request, string ipAddress)
     {
-        string emailKey = (request.Email ?? "").Trim().ToLower();
-        if (_loginAttempts.TryGetValue(emailKey, out var state))
+        string emailKey = (request.Email ?? "").Trim().ToLowerInvariant();
+        string cacheKey = $"auth:lockout:{emailKey}";
+
+        var state = await GetLoginAttemptStateAsync(cacheKey);
+        if (state?.LockoutEnd is DateTimeOffset lockoutEnd && lockoutEnd > DateTimeOffset.UtcNow)
         {
-            if (state.LockoutEnd.HasValue && state.LockoutEnd.Value > DateTimeOffset.UtcNow)
-            {
-                throw new UnauthorizedAccessException("Account is temporarily locked out due to multiple failed login attempts. Please try again later.");
-            }
+            throw new UnauthorizedAccessException("Account is temporarily locked out due to multiple failed login attempts. Please try again later.");
         }
 
         var user = await _dbContext.SystemUsers
@@ -123,22 +132,16 @@ public class AuthService : IAuthService
 
         if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
         {
-            _loginAttempts.AddOrUpdate(emailKey,
-                _ => (1, null),
-                (_, current) =>
-                {
-                    int newCount = current.FailedCount + 1;
-                    if (newCount >= 5)
-                    {
-                        return (newCount, DateTimeOffset.UtcNow.AddMinutes(15));
-                    }
-                    return (newCount, null);
-                });
+            int newCount = (state?.FailedCount ?? 0) + 1;
+            DateTimeOffset? newLockout = newCount >= MaxFailedAttempts
+                ? DateTimeOffset.UtcNow.Add(LockoutDuration)
+                : null;
 
+            await SaveLoginAttemptStateAsync(cacheKey, new LoginAttemptState(newCount, newLockout));
             throw new UnauthorizedAccessException("Invalid email or password.");
         }
 
-        _loginAttempts.TryRemove(emailKey, out _);
+        await _cache.RemoveAsync(cacheKey);
 
         if (!user.IsActive)
             throw new UnauthorizedAccessException("Account is deactivated. Contact administrator.");
@@ -363,6 +366,31 @@ public class AuthService : IAuthService
         user.MarkUpdated();
         await _dbContext.SaveChangesAsync();
         return true;
+    }
+
+    private async Task<LoginAttemptState?> GetLoginAttemptStateAsync(string cacheKey)
+    {
+        var raw = await _cache.GetStringAsync(cacheKey);
+        if (string.IsNullOrEmpty(raw))
+            return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize<LoginAttemptState>(raw);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private Task SaveLoginAttemptStateAsync(string cacheKey, LoginAttemptState state)
+    {
+        var raw = JsonSerializer.Serialize(state);
+        return _cache.SetStringAsync(cacheKey, raw, new DistributedCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = LockoutDuration
+        });
     }
 
     private static UserProfileDto MapToProfile(SystemUser user) => new()

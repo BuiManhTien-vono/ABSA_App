@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
 using HigenAbsa.Modules.Reporting.Application.DTOs;
 using HigenAbsa.Modules.Reporting.Application.Services;
 
@@ -9,6 +10,7 @@ namespace HigenAbsa.Modules.Reporting.Endpoints;
 [ApiController]
 [Route("api/v1/dashboard")]
 [Authorize]
+[OutputCache(PolicyName = "DashboardCache")]
 public class DashboardController(IDashboardService dashboardService) : ControllerBase
 {
     [HttpGet("kpi")]
