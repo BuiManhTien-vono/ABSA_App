@@ -29,3 +29,45 @@ public class BatchPredictRequest
 
     public bool? NoDomainOverrides { get; set; }
 }
+
+public class CorrectedAspectItem
+{
+    public string? Macro { get; set; }
+    [Required]
+    public string Micro { get; set; } = "";
+    [Required]
+    public string Sentiment { get; set; } = "NEU"; // POS, NEG, NEU
+}
+
+public class SubmitLabelFeedbackRequest
+{
+    public Guid? ReviewId { get; set; }
+    [Required, MinLength(1)]
+    public string ReviewText { get; set; } = "";
+    public string? PredictedOverall { get; set; }
+    [Required]
+    public string CorrectedOverall { get; set; } = "NEU"; // POS, NEG, NEU, MIXED
+    public List<CorrectedAspectItem> Aspects { get; set; } = [];
+    public string? Notes { get; set; }
+}
+
+public class LabelFeedbackResponseDto
+{
+    public Guid Id { get; set; }
+    public Guid? ReviewId { get; set; }
+    public string ReviewText { get; set; } = "";
+    public string? PredictedOverall { get; set; }
+    public string CorrectedOverall { get; set; } = "";
+    public List<CorrectedAspectItem> Aspects { get; set; } = [];
+    public string? Notes { get; set; }
+    public bool ExportedForTraining { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class LabelFeedbackStatsDto
+{
+    public int TotalSamples { get; set; }
+    public int PendingExportCount { get; set; }
+    public Dictionary<string, int> ByOverall { get; set; } = [];
+    public Dictionary<string, int> ByMicroSentiment { get; set; } = [];
+}

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Claims;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -182,6 +184,59 @@ public class InferenceController(
             logger.LogError(ex, "Failed to process Excel upload: {FileName}", file.FileName);
             return StatusCode(500, new { detail = "Đã xảy ra lỗi khi xử lý file Excel." });
         }
+    }
+
+    /// <summary>
+    /// Ghi nhận nhãn hiệu đính từ CSKH (Human-in-the-Loop Active Learning) để cân bằng lớp NEU/NEG cho ViSoBERT v9.
+    /// </summary>
+    [HttpPost("/api/v1/inference/feedback")]
+    [ProducesResponseType(typeof(LabelFeedbackResponseDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SubmitLabelFeedback(
+        [FromBody] SubmitLabelFeedbackRequest request,
+        [FromServices] ILabelFeedbackService feedbackService,
+        CancellationToken ct)
+    {
+        try
+        {
+            Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsed)
+                ? parsed : null;
+            var created = await feedbackService.SubmitFeedbackAsync(request, userId, ct);
+            return StatusCode(StatusCodes.Status201Created, created);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { detail = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Thống kê số lượng mẫu nhãn đã hiệu đính theo lớp tổng quan và cặp Micro__Sentiment.
+    /// </summary>
+    [HttpGet("/api/v1/inference/feedback/stats")]
+    [ProducesResponseType(typeof(LabelFeedbackStatsDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetLabelFeedbackStats(
+        [FromServices] ILabelFeedbackService feedbackService,
+        CancellationToken ct)
+    {
+        var stats = await feedbackService.GetFeedbackStatsAsync(ct);
+        return Ok(stats);
+    }
+
+    /// <summary>
+    /// Xuất dữ liệu nhãn đã hiệu đính ra định dạng JSONL dùng trực tiếp cho script huấn luyện ViSoBERT v9.
+    /// </summary>
+    [HttpGet("/api/v1/inference/feedback/export-jsonl")]
+    [Authorize(Roles = "ADMIN")]
+    public async Task<IActionResult> ExportLabelFeedbackJsonl(
+        [FromServices] ILabelFeedbackService feedbackService,
+        [FromQuery] bool onlyUnexported = false,
+        [FromQuery] bool markExported = false,
+        CancellationToken ct = default)
+    {
+        var jsonl = await feedbackService.ExportTrainingJsonlAsync(onlyUnexported, markExported, ct);
+        var bytes = Encoding.UTF8.GetBytes(jsonl);
+        return File(bytes, "application/x-ndjson", $"higen_absa_feedback_{DateTime.UtcNow:yyyyMMdd}.jsonl");
     }
 
     private void EnqueueForPersistence(PredictionResult prediction)
