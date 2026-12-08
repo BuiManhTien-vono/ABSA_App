@@ -51,3 +51,27 @@ public sealed class SubmitLabelFeedbackRequestValidator : AbstractValidator<Subm
         });
     }
 }
+
+public sealed class GenerateReplyRequestValidator : AbstractValidator<GenerateReplyRequest>
+{
+    public GenerateReplyRequestValidator()
+    {
+        RuleFor(x => x.Text)
+            .NotEmpty().WithMessage("Text cannot be empty or whitespace only.")
+            .Must(t => !string.IsNullOrWhiteSpace(t)).WithMessage("Text cannot be empty or whitespace only.")
+            .MaximumLength(5000).WithMessage("Text exceeds maximum length of 5000 characters.");
+
+        RuleFor(x => x.Rating)
+            .InclusiveBetween(1, 5)
+            .When(x => x.Rating.HasValue)
+            .WithMessage("Rating must be between 1 and 5.");
+
+        RuleFor(x => x.CustomerName)
+            .MaximumLength(120)
+            .When(x => !string.IsNullOrWhiteSpace(x.CustomerName));
+
+        RuleFor(x => x.ProductName)
+            .MaximumLength(200)
+            .When(x => !string.IsNullOrWhiteSpace(x.ProductName));
+    }
+}

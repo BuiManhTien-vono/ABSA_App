@@ -26,11 +26,13 @@ public class InferenceController(
     [AllowAnonymous]
     [HttpGet("/health")]
     [HttpGet("/api/v1/inference/health")]
-    public IActionResult Health() => Ok(new
+    public IActionResult Health([FromServices] ModelBundle? model = null) => Ok(new
     {
         status = "ok",
         model_dir = service.ModelDir,
         model_name = service.ModelNameStr,
+        model_precision = model?.ModelPrecision ?? "unknown",
+        model_size_mb = model?.ModelFileSizeMb ?? 0,
         max_length = service.MaxLength,
         device = service.Device,
         batch_size = service.BatchSize,
@@ -48,7 +50,10 @@ public class InferenceController(
     [HttpPost("/predict")]
     [HttpPost("/api/v1/inference/predict")]
     [EnableRateLimiting("inference")]
-    public async Task<IActionResult> Predict([FromBody] PredictRequest request)
+    public async Task<IActionResult> Predict(
+        [FromBody] PredictRequest request,
+        [FromServices] IGenerativeReplyService? llmService = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Trim().Length == 0)
             return BadRequest(new { detail = "Text cannot be empty or whitespace only" });
@@ -61,6 +66,14 @@ public class InferenceController(
         {
             var results = await service.PredictManyAsync(texts, request.NoDomainOverrides);
             var prediction = results[0];
+            bool usedLlm = false;
+
+            if (request.UseLlm == true && llmService != null)
+            {
+                var (enhanced, llmCalled) = await llmService.EnhanceInsightAsync(prediction, ct: ct);
+                prediction.Insight = enhanced;
+                usedLlm = llmCalled;
+            }
 
             EnqueueForPersistence(prediction);
 
@@ -69,12 +82,63 @@ public class InferenceController(
                 result = prediction,
                 elapsed_ms = (int)sw.ElapsedMilliseconds,
                 domain_overrides = !(request.NoDomainOverrides == true || service.NoDomainOverrides),
+                used_llm = usedLlm,
             });
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Predict failed");
             return StatusCode(500, new { detail = "An error occurred during AI prediction." });
+        }
+    }
+
+    /// <summary>
+    /// Phân tích ABSA và sinh phản hồi CSKH theo kiến trúc Hybrid LLM (Gemini / OpenAI) hoặc contextual fallback (&lt;= 500 ký tự).
+    /// </summary>
+    [HttpPost("/api/v1/inference/generate-reply")]
+    [EnableRateLimiting("inference")]
+    [ProducesResponseType(typeof(GenerateReplyResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GenerateReply(
+        [FromBody] GenerateReplyRequest request,
+        [FromServices] IGenerativeReplyService llmService,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Text))
+            return BadRequest(new { detail = "Text cannot be empty or whitespace only" });
+
+        var texts = CleanTexts([request.Text]);
+        if (texts == null) return BadRequest(new { detail = "No non-empty text provided" });
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var results = await service.PredictManyAsync(texts);
+            var prediction = results[0];
+            var (insight, usedLlm) = await llmService.EnhanceInsightAsync(
+                prediction,
+                customerName: request.CustomerName,
+                productName: request.ProductName,
+                rating: request.Rating,
+                toneOverride: request.Tone,
+                forceLlm: request.ForceLlm,
+                ct: ct);
+            prediction.Insight = insight;
+
+            return Ok(new GenerateReplyResponseDto
+            {
+                Insight = insight,
+                OverallSentiment = prediction.OverallSentiment,
+                Aspects = prediction.AspectSentiments,
+                Source = insight.Source,
+                UsedLlm = usedLlm,
+                ElapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "GenerateReply failed");
+            return StatusCode(500, new { detail = "An error occurred while generating customer reply." });
         }
     }
 

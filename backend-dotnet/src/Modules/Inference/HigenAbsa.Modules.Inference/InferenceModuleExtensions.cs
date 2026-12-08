@@ -49,6 +49,15 @@ public static class InferenceModuleExtensions
         services.AddSingleton(absaOptions);
         services.AddSingleton<ModelBundle>();
         services.AddSingleton<IInferenceService, InferenceService>();
+
+        var llmOptions = configuration.GetSection(LlmReplyOptions.SectionName).Get<LlmReplyOptions>()
+            ?? new LlmReplyOptions();
+        services.AddSingleton(llmOptions);
+        services.AddHttpClient<IGenerativeReplyService, HybridLlmReplyService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(llmOptions.TimeoutSeconds, 3, 30));
+        }).AddStandardResilienceHandler();
+
         services.AddSingleton<PredictionPersistenceQueue>();
         services.AddSingleton<IPredictionPersistenceQueue>(sp => sp.GetRequiredService<PredictionPersistenceQueue>());
         services.AddHostedService<PredictionPersistenceWorker>();

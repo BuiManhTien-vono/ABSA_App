@@ -26,6 +26,8 @@ public sealed class OnnxModelHealthCheck(
             var data = new Dictionary<string, object>
             {
                 ["model_name"] = bundle.ModelName,
+                ["precision"] = bundle.ModelPrecision,
+                ["model_size_mb"] = bundle.ModelFileSizeMb,
                 ["max_length"] = bundle.MaxLength,
                 ["queue_pending"] = queue?.PendingCount ?? 0
             };

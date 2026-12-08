@@ -391,6 +391,86 @@ public static class Postprocess
         };
     }
 
+    /// <summary>
+    /// Phiên bản fallback offline giàu ngữ cảnh (HC-04): chèn tên khách hàng, tên sản phẩm,
+    /// dẫn chứng (evidence) và giới hạn chặt độ dài theo quy định sàn TMĐT (&lt;= 500 ký tự).
+    /// </summary>
+    public static InsightResult BuildContextualFallbackInsight(
+        PredictionResult result,
+        string? customerName = null,
+        string? productName = null,
+        int maxReplyLength = 480)
+    {
+        var baseInsight = BuildTemplateInsight(result);
+        int limit = Math.Clamp(maxReplyLength, 100, 500);
+
+        bool hasContext = !string.IsNullOrWhiteSpace(customerName) || !string.IsNullOrWhiteSpace(productName);
+        var negEvidence = result.AspectSentiments
+            .Where(a => a.Sentiment == "NEG" && !string.IsNullOrWhiteSpace(a.Evidence))
+            .Select(a => a.Evidence!.Trim())
+            .Distinct()
+            .Take(2)
+            .ToList();
+
+        if (!hasContext && negEvidence.Count == 0 && baseInsight.SuggestedSellerResponse.Length <= limit)
+            return baseInsight;
+
+        var greeting = !string.IsNullOrWhiteSpace(customerName)
+            ? $"Chào bạn {customerName.Trim()}, "
+            : "Chào bạn, ";
+
+        var productRef = !string.IsNullOrWhiteSpace(productName)
+            ? $" với sản phẩm {productName.Trim()}"
+            : "";
+
+        var aspects = result.AspectSentiments;
+        var positive = JoinVietnamese(AspectTerms(aspects, "POS"));
+        var negative = JoinVietnamese(AspectTerms(aspects, "NEG"));
+
+        string evidenceNote = negEvidence.Count > 0
+            ? $" (đặc biệt về \"{string.Join("\", \"", negEvidence)}\")"
+            : "";
+
+        string reply = (positive, negative) switch
+        {
+            ({ Length: > 0 }, { Length: > 0 }) =>
+                $"{greeting}shop cảm ơn bạn đã tin tưởng{productRef} và đánh giá tích cực về {positive}. " +
+                $"Shop rất tiếc về vấn đề {negative}{evidenceNote} và sẽ kiểm tra khắc phục ngay. " +
+                "Bạn vui lòng nhắn tin cho shop để được hỗ trợ chu đáo nhé!",
+            (_, { Length: > 0 }) =>
+                $"{greeting}shop thành thật xin lỗi về trải nghiệm chưa tốt{productRef} liên quan đến {negative}{evidenceNote}. " +
+                "Shop đã ghi nhận để kiểm tra lại quy trình và muốn hỗ trợ xử lý ngay, bạn nhắn tin giúp shop nhé!",
+            ({ Length: > 0 }, _) =>
+                $"{greeting}shop cảm ơn bạn đã dành lời khen cho {positive}{productRef}. " +
+                "Sự hài lòng của bạn là động lực để shop tiếp tục giữ vững chất lượng trong những đơn hàng tiếp theo ạ!",
+            _ =>
+                $"{greeting}shop cảm ơn bạn đã để lại đánh giá{productRef}. " +
+                "Nếu cần thêm thông tin hoặc hỗ trợ trong quá trình sử dụng, bạn đừng ngại nhắn tin cho shop nhé!",
+        };
+
+        return new InsightResult
+        {
+            CustomerInsight = baseInsight.CustomerInsight,
+            RootCause = baseInsight.RootCause,
+            BusinessRecommendation = baseInsight.BusinessRecommendation,
+            SuggestedSellerResponse = TruncateToWordBoundary(reply, limit),
+            Source = hasContext || negEvidence.Count > 0 ? "contextual_template" : baseInsight.Source,
+        };
+    }
+
+    public static string TruncateToWordBoundary(string text, int maxLength)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length <= maxLength)
+            return text;
+
+        int safeLen = Math.Max(1, maxLength - 3);
+        int lastSpace = text.LastIndexOf(' ', Math.Min(safeLen, text.Length - 1));
+        if (lastSpace > safeLen / 2)
+            return text[..lastSpace].TrimEnd(',', ';', '.', ' ') + "...";
+
+        return text[..safeLen].TrimEnd() + "...";
+    }
+
     // --- Full pipeline ---------------------------------------------------
 
     public static void ApplyPostprocess(PredictionResult result, string text)

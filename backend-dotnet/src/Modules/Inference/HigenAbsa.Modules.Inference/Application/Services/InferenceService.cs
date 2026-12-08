@@ -40,6 +40,7 @@ public sealed class InferenceService : IInferenceService, IDisposable
         activity?.SetTag("inference.text_count", texts.Count);
         activity?.SetTag("inference.batch_size", BatchSize);
         activity?.SetTag("inference.model", ModelNameStr);
+        activity?.SetTag("inference.precision", _model.ModelPrecision);
 
         var cleaned = texts.Select(TextUtils.CleanText).ToList();
         bool disableOverrides = noDomainOverrides ?? NoDomainOverrides;
