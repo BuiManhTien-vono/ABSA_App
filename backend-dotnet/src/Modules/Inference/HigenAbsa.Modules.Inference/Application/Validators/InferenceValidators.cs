@@ -24,3 +24,30 @@ public sealed class BatchPredictRequestValidator : AbstractValidator<BatchPredic
             .Must(list => list.Count <= 100).WithMessage("Batch size exceeds maximum limit of 100 items.");
     }
 }
+
+public sealed class SubmitLabelFeedbackRequestValidator : AbstractValidator<SubmitLabelFeedbackRequest>
+{
+    private static readonly string[] ValidOveralls = ["POS", "NEG", "NEU", "MIXED"];
+    private static readonly string[] ValidSentiments = ["POS", "NEG", "NEU"];
+
+    public SubmitLabelFeedbackRequestValidator()
+    {
+        RuleFor(x => x.ReviewText)
+            .NotEmpty().WithMessage("Review text is required.")
+            .MaximumLength(5000);
+
+        RuleFor(x => x.CorrectedOverall)
+            .NotEmpty()
+            .Must(v => ValidOveralls.Contains((v ?? "").Trim().ToUpperInvariant()))
+            .WithMessage("CorrectedOverall must be POS, NEG, NEU, or MIXED.");
+
+        RuleForEach(x => x.Aspects).ChildRules(aspect =>
+        {
+            aspect.RuleFor(a => a.Micro).NotEmpty();
+            aspect.RuleFor(a => a.Sentiment)
+                .NotEmpty()
+                .Must(s => ValidSentiments.Contains((s ?? "").Trim().ToUpperInvariant()))
+                .WithMessage("Aspect sentiment must be POS, NEG, or NEU.");
+        });
+    }
+}

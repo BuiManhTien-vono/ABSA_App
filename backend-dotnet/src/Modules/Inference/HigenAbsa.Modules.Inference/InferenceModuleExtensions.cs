@@ -53,6 +53,7 @@ public static class InferenceModuleExtensions
         services.AddSingleton<IPredictionPersistenceQueue>(sp => sp.GetRequiredService<PredictionPersistenceQueue>());
         services.AddHostedService<PredictionPersistenceWorker>();
         services.AddScoped<IExcelAnalysisService, ExcelAnalysisService>();
+        services.AddScoped<ILabelFeedbackService, LabelFeedbackService>();
 
         services.AddScoped<IInferenceLookupContract, InferenceLookupService>();
         services.AddScoped<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();

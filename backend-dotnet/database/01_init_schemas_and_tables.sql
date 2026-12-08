@@ -222,6 +222,26 @@ BEGIN
 END
 GO
 
+IF OBJECT_ID('inference.LabelFeedbacks', 'U') IS NULL
+BEGIN
+    CREATE TABLE inference.LabelFeedbacks (
+        Id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        ReviewId UNIQUEIDENTIFIER NULL,
+        ReviewText NVARCHAR(MAX) NOT NULL,
+        PredictedOverall NVARCHAR(30) NULL,
+        CorrectedOverall NVARCHAR(30) NOT NULL DEFAULT 'NEU',
+        CorrectedAspectsJson NVARCHAR(MAX) NOT NULL DEFAULT '[]',
+        Notes NVARCHAR(500) NULL,
+        SubmittedByUserId UNIQUEIDENTIFIER NULL,
+        ExportedForTraining BIT NOT NULL DEFAULT 0,
+        CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+        UpdatedAt DATETIMEOFFSET NULL
+    );
+    CREATE INDEX IX_LabelFeedbacks_CorrectedOverall ON inference.LabelFeedbacks(CorrectedOverall);
+    CREATE INDEX IX_LabelFeedbacks_ExportedForTraining ON inference.LabelFeedbacks(ExportedForTraining);
+END
+GO
+
 -- =============================================================================
 -- 4. SCHEMA: engagement
 -- =============================================================================

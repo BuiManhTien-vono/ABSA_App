@@ -78,3 +78,32 @@ public class ReviewKeyword
     public float Weight { get; set; } = 1.0f;
 }
 
+/// <summary>
+/// Lưu trữ nhãn hiệu đính từ nhân viên CSKH (Human-in-the-Loop Active Learning)
+/// nhằm tích lũy dữ liệu cân bằng lớp NEU/NEG cho các vòng tái huấn luyện ViSoBERT v9+.
+/// </summary>
+[Table("LabelFeedbacks", Schema = "inference")]
+public class LabelFeedback : BaseEntity
+{
+    public Guid? ReviewId { get; set; }
+
+    [Required]
+    public string ReviewText { get; set; } = "";
+
+    [MaxLength(30)]
+    public string? PredictedOverall { get; set; }
+
+    [Required, MaxLength(30)]
+    public string CorrectedOverall { get; set; } = "NEU"; // POS, NEU, NEG, MIXED
+
+    [Required]
+    public string CorrectedAspectsJson { get; set; } = "[]";
+
+    [MaxLength(500)]
+    public string? Notes { get; set; }
+
+    public Guid? SubmittedByUserId { get; set; }
+
+    public bool ExportedForTraining { get; set; } = false;
+}
+

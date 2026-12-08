@@ -12,6 +12,7 @@ public class InferenceDbContext : DbContext
     public DbSet<ReviewAIAnalysis> ReviewAIAnalyses => Set<ReviewAIAnalysis>();
     public DbSet<ReviewAspect> ReviewAspects => Set<ReviewAspect>();
     public DbSet<ReviewKeyword> ReviewKeywords => Set<ReviewKeyword>();
+    public DbSet<LabelFeedback> LabelFeedbacks => Set<LabelFeedback>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -39,6 +40,14 @@ public class InferenceDbContext : DbContext
             entity.ToTable("ReviewKeywords", SchemaName);
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.ReviewId);
+        });
+
+        modelBuilder.Entity<LabelFeedback>(entity =>
+        {
+            entity.ToTable("LabelFeedbacks", SchemaName);
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.CorrectedOverall);
+            entity.HasIndex(e => e.ExportedForTraining);
         });
     }
 }
