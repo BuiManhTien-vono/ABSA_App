@@ -77,6 +77,12 @@ services:
       - Lazada__CallbackUrl=${LAZADA_CALLBACK_URL:-}
       - Absa__ModelDir=/app/models
       - Absa__BatchSize=8
+      - Absa__PreferQuantizedInt8=true
+      - LlmReply__Enabled=${LLM_REPLY_ENABLED:-false}
+      - LlmReply__Provider=${LLM_REPLY_PROVIDER:-Gemini}
+      - LlmReply__ApiKey=${LLM_REPLY_API_KEY:-}
+      - LlmReply__Model=${LLM_REPLY_MODEL:-gemini-2.0-flash}
+      - LlmReply__BaseUrl=${LLM_REPLY_BASE_URL:-}
     volumes:
       - ./ai-service/models/visobert_absa_v8:/app/models:ro
       - dataprotection_keys:/home/app/.aspnet/DataProtection-Keys

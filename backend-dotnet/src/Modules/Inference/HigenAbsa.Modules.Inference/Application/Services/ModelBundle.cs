@@ -37,7 +37,30 @@ public sealed class ModelBundle : IDisposable
     public float[] MacroThresholds { get; }
     public float[] MicroThresholds { get; }
     public float[] MicroSentimentThresholds { get; }
+    public string ModelPrecision { get; }
+    public double ModelFileSizeMb { get; }
     public bool IsReady => !_disposed && _session != null;
+
+    /// <summary>
+    /// Tự động chọn tệp mô hình ONNX tốt nhất: ưu tiên best_model.int8.onnx (INT8) nếu có và được bật,
+    /// tự động fallback về best_model.onnx (FP32) để đảm bảo tương thích 100%.
+    /// </summary>
+    public static (string OnnxPath, string Precision) ResolveOnnxModelPath(AbsaOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.ModelFileName))
+        {
+            var explicitPath = Path.Combine(options.ModelDir, options.ModelFileName);
+            var precision = options.ModelFileName.Contains("int8", StringComparison.OrdinalIgnoreCase)
+                ? "INT8" : "FP32";
+            return (explicitPath, precision);
+        }
+
+        var int8Path = Path.Combine(options.ModelDir, "best_model.int8.onnx");
+        if (options.PreferQuantizedInt8 && File.Exists(int8Path))
+            return (int8Path, "INT8");
+
+        return (Path.Combine(options.ModelDir, "best_model.onnx"), "FP32");
+    }
 
     public ModelBundle(AbsaOptions options, ILogger<ModelBundle> logger)
     {
@@ -63,14 +86,20 @@ public sealed class ModelBundle : IDisposable
         logger.LogInformation("Loading tokenizer from {Path}", tokenizerJsonPath);
         _tokenizer = new ViSoBertTokenizer(tokenizerJsonPath, MaxLength);
 
-        // Load ONNX model
-        var onnxPath = Path.Combine(modelDir, "best_model.onnx");
+        // Load ONNX model (auto-select INT8 quantized model if available)
+        var (onnxPath, precision) = ResolveOnnxModelPath(options);
         if (!File.Exists(onnxPath))
             throw new FileNotFoundException(
-                $"ONNX model not found: {onnxPath}. Run 'python export_onnx.py' in the backend/ directory first.");
+                $"ONNX model not found: {onnxPath}. Run 'python export_onnx.py' (or quantize_onnx_int8.py) first.");
 
-        logger.LogInformation("Loading ONNX model from {Path} ({SizeMB:F1} MB)",
-            onnxPath, new FileInfo(onnxPath).Length / (1024.0 * 1024.0));
+        ModelPrecision = precision;
+        long totalBytes = new FileInfo(onnxPath).Length;
+        var extDataPath = onnxPath + ".data";
+        if (File.Exists(extDataPath)) totalBytes += new FileInfo(extDataPath).Length;
+        ModelFileSizeMb = Math.Round(totalBytes / (1024.0 * 1024.0), 2);
+
+        logger.LogInformation("Loading ONNX model [{Precision}] from {Path} ({SizeMB:F2} MB)",
+            ModelPrecision, onnxPath, ModelFileSizeMb);
 
         var intraThreads = options.IntraOpNumThreads > 0
             ? options.IntraOpNumThreads
