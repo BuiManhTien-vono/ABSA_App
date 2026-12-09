@@ -17,6 +17,7 @@ public sealed class EngagementTestContext : IDisposable
     public FakeStoreLookup StoreLookup { get; }
     public FakeReviewLookup ReviewLookup { get; }
     public FakeInferenceLookup InferenceLookup { get; }
+    public FakeAiReply AiReply { get; }
 
     public TicketService TicketService { get; }
     public ResponseService ResponseService { get; }
@@ -34,6 +35,7 @@ public sealed class EngagementTestContext : IDisposable
         StoreLookup = new FakeStoreLookup();
         ReviewLookup = new FakeReviewLookup();
         InferenceLookup = new FakeInferenceLookup();
+        AiReply = new FakeAiReply();
 
         TicketService = new TicketService(
             DbContext,
@@ -48,7 +50,12 @@ public sealed class EngagementTestContext : IDisposable
             UserLookup);
 
         NegativeReviewHandler = new NegativeReviewDetectedEventHandler(DbContext);
-        ReviewCreatedHandler = new ReviewCreatedEventHandler(DbContext);
+        ReviewCreatedHandler = new ReviewCreatedEventHandler(
+            DbContext,
+            ReviewLookup,
+            StoreLookup,
+            InferenceLookup,
+            AiReply);
     }
 
     public void Dispose()
@@ -158,5 +165,26 @@ public sealed class FakeReviewLookup : IReviewLookupContract
     public Task<int> GetCountByDateRangeAsync(DateTime? from, DateTime? to, CancellationToken cancellationToken = default)
     {
         return Task.FromResult(Reviews.Count);
+    }
+}
+
+public sealed class FakeAiReply : IAiReplyContract
+{
+    public Func<string, int, AiReplyContractDto?>? Handler { get; set; }
+    public int Calls { get; private set; }
+
+    public Task<AiReplyContractDto?> GenerateReplyAsync(
+        string reviewText,
+        int rating,
+        string? customerName = null,
+        string? productName = null,
+        CancellationToken cancellationToken = default)
+    {
+        Calls++;
+        if (Handler != null)
+            return Task.FromResult(Handler(reviewText, rating));
+
+        return Task.FromResult<AiReplyContractDto?>(
+            new AiReplyContractDto("Dạ HIGEN xin cảm ơn phản hồi của bạn ạ!", false, "contextual_template"));
     }
 }

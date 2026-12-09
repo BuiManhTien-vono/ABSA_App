@@ -12,6 +12,21 @@ public class ResponseService(
     IStoreLookupContract storeLookup,
     IUserLookupContract userLookup) : IResponseService
 {
+    private static readonly HashSet<string> ValidActionTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AUTO_REPLY_IMMEDIATELY",
+        "AUTO_REPLY_DELAYED",
+        "DRAFT_FOR_REVIEW",
+        "CREATE_TICKET_ONLY"
+    };
+
+    private static string NormalizeActionType(string? actionType)
+    {
+        var normalized = (actionType ?? "").Trim().ToUpperInvariant();
+        if (!ValidActionTypes.Contains(normalized))
+            throw new ArgumentException($"Invalid ActionType '{actionType}'. Allowed: AUTO_REPLY_IMMEDIATELY, AUTO_REPLY_DELAYED, DRAFT_FOR_REVIEW, CREATE_TICKET_ONLY.");
+        return normalized;
+    }
     // -----------------------------------------------------------------------
     // Templates
     // -----------------------------------------------------------------------
@@ -215,6 +230,7 @@ public class ResponseService(
                 SelectedTemplateId = r.SelectedTemplateId,
                 SelectedTemplateTitle = templateTitle,
                 UseAiGenerative = r.UseAiGenerative,
+                AutoCreateTicket = r.AutoCreateTicket,
                 IsEnabled = r.IsEnabled
             });
         }
@@ -230,6 +246,8 @@ public class ResponseService(
         if (request.MinRating > request.MaxRating)
             throw new ArgumentException("MinRating cannot be greater than MaxRating.");
 
+        var normalizedAction = NormalizeActionType(request.ActionType);
+
         var rule = new AutomationRule
         {
             Id = Guid.NewGuid(),
@@ -238,10 +256,11 @@ public class ResponseService(
             MinRating = request.MinRating,
             MaxRating = request.MaxRating,
             ApplySentimentsJson = request.ApplySentimentsJson,
-            ActionType = request.ActionType,
+            ActionType = normalizedAction,
             DelayMinutes = request.DelayMinutes,
             SelectedTemplateId = request.SelectedTemplateId,
             UseAiGenerative = request.UseAiGenerative,
+            AutoCreateTicket = request.AutoCreateTicket,
             IsEnabled = true,
             CreatedAt = DateTimeOffset.UtcNow
         };
@@ -269,6 +288,7 @@ public class ResponseService(
             DelayMinutes = rule.DelayMinutes,
             SelectedTemplateId = rule.SelectedTemplateId,
             UseAiGenerative = rule.UseAiGenerative,
+            AutoCreateTicket = rule.AutoCreateTicket,
             IsEnabled = rule.IsEnabled
         };
     }
@@ -281,11 +301,21 @@ public class ResponseService(
         if (!string.IsNullOrWhiteSpace(request.RuleName)) rule.RuleName = request.RuleName.Trim();
         if (request.MinRating.HasValue) rule.MinRating = request.MinRating.Value;
         if (request.MaxRating.HasValue) rule.MaxRating = request.MaxRating.Value;
+        if (request.MinRating.HasValue || request.MaxRating.HasValue)
+        {
+            if (rule.MinRating < 1 || rule.MinRating > 5 || rule.MaxRating < 1 || rule.MaxRating > 5 || rule.MinRating > rule.MaxRating)
+                throw new ArgumentException("Invalid rating bounds.");
+        }
         if (request.ApplySentimentsJson != null) rule.ApplySentimentsJson = request.ApplySentimentsJson;
-        if (!string.IsNullOrWhiteSpace(request.ActionType)) rule.ActionType = request.ActionType;
-        if (request.DelayMinutes.HasValue) rule.DelayMinutes = request.DelayMinutes.Value;
+        if (!string.IsNullOrWhiteSpace(request.ActionType)) rule.ActionType = NormalizeActionType(request.ActionType);
+        if (request.DelayMinutes.HasValue)
+        {
+            if (request.DelayMinutes.Value < 0) throw new ArgumentException("DelayMinutes cannot be negative.");
+            rule.DelayMinutes = request.DelayMinutes.Value;
+        }
         if (request.SelectedTemplateId.HasValue) rule.SelectedTemplateId = request.SelectedTemplateId.Value;
         if (request.UseAiGenerative.HasValue) rule.UseAiGenerative = request.UseAiGenerative.Value;
+        if (request.AutoCreateTicket.HasValue) rule.AutoCreateTicket = request.AutoCreateTicket.Value;
         if (request.IsEnabled.HasValue) rule.IsEnabled = request.IsEnabled.Value;
         rule.UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -319,6 +349,7 @@ public class ResponseService(
             SelectedTemplateId = rule.SelectedTemplateId,
             SelectedTemplateTitle = templateTitle,
             UseAiGenerative = rule.UseAiGenerative,
+            AutoCreateTicket = rule.AutoCreateTicket,
             IsEnabled = rule.IsEnabled
         };
     }
@@ -352,6 +383,7 @@ public class ResponseService(
             DelayMinutes = rule.DelayMinutes,
             SelectedTemplateId = rule.SelectedTemplateId,
             UseAiGenerative = rule.UseAiGenerative,
+            AutoCreateTicket = rule.AutoCreateTicket,
             IsEnabled = rule.IsEnabled
         };
     }
@@ -383,6 +415,33 @@ public class ResponseService(
 
         var user = await userLookup.GetByIdAsync(userId);
 
+        return new ReviewResponseItemDto
+        {
+            Id = response.Id,
+            ReviewId = response.ReviewId,
+            ResponseText = response.ResponseText,
+            ResponseType = response.ResponseType,
+            Status = response.Status,
+            RespondedByName = user?.FullName,
+            RespondedAt = response.SentAt
+        };
+    }
+
+    public async Task<ReviewResponseItemDto?> ApproveDraftResponseAsync(Guid responseId, Guid userId)
+    {
+        var response = await db.ReviewResponses.FindAsync(responseId);
+        if (response == null) return null;
+
+        if (!string.Equals(response.Status, "DRAFT", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Only DRAFT responses can be approved.");
+
+        response.Status = "SENT";
+        response.RespondedByUserId = userId;
+        response.SentAt = DateTimeOffset.UtcNow;
+        response.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        var user = await userLookup.GetByIdAsync(userId);
         return new ReviewResponseItemDto
         {
             Id = response.Id,

@@ -65,6 +65,7 @@ public static class InferenceModuleExtensions
         services.AddScoped<ILabelFeedbackService, LabelFeedbackService>();
 
         services.AddScoped<IInferenceLookupContract, InferenceLookupService>();
+        services.AddScoped<IAiReplyContract, AiReplyContractService>();
         services.AddScoped<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
 
         return services;

@@ -63,6 +63,7 @@ public class AutomationRuleDto
     public Guid? SelectedTemplateId { get; set; }
     public string? SelectedTemplateTitle { get; set; }
     public bool UseAiGenerative { get; set; }
+    public bool AutoCreateTicket { get; set; }
     public bool IsEnabled { get; set; }
 }
 
@@ -83,6 +84,7 @@ public class CreateRuleRequest
     public int DelayMinutes { get; set; } = 0;
     public Guid? SelectedTemplateId { get; set; }
     public bool UseAiGenerative { get; set; } = false;
+    public bool AutoCreateTicket { get; set; } = false;
 }
 
 public class UpdateRuleRequest
@@ -97,6 +99,7 @@ public class UpdateRuleRequest
     public int? DelayMinutes { get; set; }
     public Guid? SelectedTemplateId { get; set; }
     public bool? UseAiGenerative { get; set; }
+    public bool? AutoCreateTicket { get; set; }
     public bool? IsEnabled { get; set; }
 }
 
