@@ -109,7 +109,8 @@ public class AuthController(IAuthService authService, ILogger<AuthController> lo
             return Unauthorized(new { detail = "Invalid user claim." });
 
         var profile = await authService.GetProfileAsync(userId);
-        if (profile == null) return NotFound(new { detail = "User not found." });
+        if (profile == null) return Unauthorized(new { detail = "User not found." });
+        if (!profile.IsActive) return Unauthorized(new { detail = "Account disabled." });
 
         return Ok(profile);
     }

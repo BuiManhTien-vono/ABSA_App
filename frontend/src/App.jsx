@@ -23,14 +23,17 @@ import NotificationsPage from './pages/NotificationsPage';
 import MainLayout from './components/layout/MainLayout';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/auth';
+import RequireRole from './components/RequireRole';
 
 function RequireAuth() {
-  const { user } = useAuth();
+  const { user, ready } = useAuth();
   const token = localStorage.getItem('absa_token');
 
   if (!user && !token) {
     return <Navigate to="/login" replace />;
   }
+  // Wait for /auth/me sync so stale role/IsActive data is never trusted.
+  if (!ready) return null;
 
   return <Outlet />;
 }
@@ -71,7 +74,9 @@ export default function App() {
               <Route path="/connect/shopee/:shopId/products" element={<ShopeeCategoryProductsPage />} />
               <Route path="/templates" element={<TemplatesPage />} />
               <Route path="/tickets" element={<TicketsPage />} />
-              <Route path="/users" element={<UsersPage />} />
+              <Route element={<RequireRole allowedRoles={['ADMIN']} />}>
+                <Route path="/users" element={<UsersPage />} />
+              </Route>
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/reports" element={<Navigate to="/overview" replace />} />
