@@ -326,4 +326,52 @@ public class TicketWorkflowTests
         Assert.NotNull(authAttr);
         Assert.Null(anonAttr);
     }
+
+    [Fact]
+    public async Task GetTicketsAsync_PageSize50_UsesBatchLookupWithZeroNPlusOneCalls()
+    {
+        // [P2-OPT-01] Seed 50 Ticket gắn Review & Staff và kiểm chứng không gọi GetByIdAsync lặp
+        using var context = new EngagementTestContext();
+        var storeId = Guid.NewGuid();
+        var staffIds = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToList();
+        for (int s = 0; s < staffIds.Count; s++)
+        {
+            context.UserLookup.Users[staffIds[s]] = new UserContractDto(
+                staffIds[s], $"CSKH #{s + 1}", $"cskh{s + 1}@higen.vn", "CSKH_STAFF", true);
+        }
+
+        for (int i = 0; i < 50; i++)
+        {
+            var reviewId = Guid.NewGuid();
+            var assigneeId = staffIds[i % staffIds.Count];
+            context.ReviewLookup.Reviews[reviewId] = new ReviewContractDto(
+                reviewId, storeId, 1, $"Đánh giá lỗi #{i + 1}", DateTimeOffset.UtcNow, "PENDING");
+            context.DbContext.Tickets.Add(new Ticket
+            {
+                Id = Guid.NewGuid(),
+                ReviewId = reviewId,
+                StoreId = storeId,
+                AssignedToUserId = assigneeId,
+                CustomerName = $"Khách {i + 1}",
+                Title = $"Ticket {i + 1}",
+                Priority = "HIGH",
+                Status = "OPEN"
+            });
+        }
+        await context.DbContext.SaveChangesAsync();
+
+        var page = await context.TicketService.GetTicketsAsync(1, 50, null, null, null);
+
+        Assert.Equal(50, page.TotalCount);
+        Assert.Equal(50, page.Items.Count);
+        Assert.All(page.Items, item =>
+        {
+            Assert.StartsWith("Đánh giá lỗi #", item.ReviewComment);
+            Assert.StartsWith("CSKH #", item.AssignedToName);
+        });
+        Assert.Equal(0, context.ReviewLookup.GetByIdCalls);
+        Assert.Equal(1, context.ReviewLookup.GetByIdsCalls);
+        Assert.Equal(0, context.UserLookup.GetByIdCalls);
+        Assert.Equal(1, context.UserLookup.GetByIdsCalls);
+    }
 }

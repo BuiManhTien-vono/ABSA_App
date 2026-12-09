@@ -65,15 +65,14 @@ public class AuditLogService(
             .Take(pageSize)
             .ToListAsync();
 
+        var userIds = logs.Where(l => l.UserId.HasValue).Select(l => l.UserId!.Value).Distinct().ToList();
+        var usersById = await userLookup.GetByIdsAsync(userIds);
+
         var items = new List<AuditLogDto>(logs.Count);
         foreach (var l in logs)
         {
-            string? userName = null;
-            if (l.UserId.HasValue)
-            {
-                var u = await userLookup.GetByIdAsync(l.UserId.Value);
-                userName = u?.FullName;
-            }
+            string? userName = l.UserId.HasValue && usersById.TryGetValue(l.UserId.Value, out var u)
+                ? u.FullName : null;
 
             items.Add(new AuditLogDto
             {

@@ -31,22 +31,18 @@ public class ResponseService(
             .Take(pageSize)
             .ToListAsync();
 
+        var storeIds = templates.Where(t => t.StoreId.HasValue).Select(t => t.StoreId!.Value).Distinct().ToList();
+        var creatorIds = templates.Where(t => t.CreatedByUserId.HasValue).Select(t => t.CreatedByUserId!.Value).Distinct().ToList();
+        var storesById = await storeLookup.GetByIdsAsync(storeIds);
+        var usersById = await userLookup.GetByIdsAsync(creatorIds);
+
         var items = new List<ResponseTemplateDto>(templates.Count);
         foreach (var t in templates)
         {
-            string? storeName = null;
-            if (t.StoreId.HasValue)
-            {
-                var s = await storeLookup.GetByIdAsync(t.StoreId.Value);
-                storeName = s?.StoreName;
-            }
-
-            string? createdByName = null;
-            if (t.CreatedByUserId.HasValue)
-            {
-                var u = await userLookup.GetByIdAsync(t.CreatedByUserId.Value);
-                createdByName = u?.FullName;
-            }
+            string? storeName = t.StoreId.HasValue && storesById.TryGetValue(t.StoreId.Value, out var s)
+                ? s.StoreName : null;
+            string? createdByName = t.CreatedByUserId.HasValue && usersById.TryGetValue(t.CreatedByUserId.Value, out var u)
+                ? u.FullName : null;
 
             items.Add(new ResponseTemplateDto
             {
@@ -190,15 +186,14 @@ public class ResponseService(
             .Where(t => templateIds.Contains(t.Id))
             .ToDictionaryAsync(t => t.Id, t => t.Title);
 
+        var ruleStoreIds = rules.Where(r => r.StoreId.HasValue).Select(r => r.StoreId!.Value).Distinct().ToList();
+        var storesById = await storeLookup.GetByIdsAsync(ruleStoreIds);
+
         var items = new List<AutomationRuleDto>(rules.Count);
         foreach (var r in rules)
         {
-            string storeName = "";
-            if (r.StoreId.HasValue)
-            {
-                var s = await storeLookup.GetByIdAsync(r.StoreId.Value);
-                storeName = s?.StoreName ?? "";
-            }
+            string storeName = r.StoreId.HasValue && storesById.TryGetValue(r.StoreId.Value, out var s)
+                ? s.StoreName : "";
 
             string? templateTitle = null;
             if (r.SelectedTemplateId.HasValue && templateTitles.TryGetValue(r.SelectedTemplateId.Value, out var title))
@@ -409,12 +404,8 @@ public class ResponseService(
             .ToListAsync();
 
         var userIds = responses.Where(r => r.RespondedByUserId.HasValue).Select(r => r.RespondedByUserId!.Value).Distinct().ToList();
-        var userDict = new Dictionary<Guid, string>();
-        foreach (var uid in userIds)
-        {
-            var u = await userLookup.GetByIdAsync(uid);
-            if (u != null) userDict[uid] = u.FullName;
-        }
+        var usersById = await userLookup.GetByIdsAsync(userIds);
+        var userDict = usersById.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.FullName);
 
         return responses.Select(r => new ReviewResponseItemDto
         {

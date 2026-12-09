@@ -15,6 +15,27 @@ public interface IUserLookupContract
 {
     Task<UserContractDto?> GetByIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<UserContractDto?> GetByEmailAsync(string email, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tra cứu theo lô (WHERE Id IN (...)) để xóa lỗi N+1. Cài đặt mặc định gọi lặp
+    /// GetByIdAsync để tương thích ngược; Module sở hữu dữ liệu ghi đè bằng 1 câu truy vấn duy nhất.
+    /// </summary>
+    async Task<Dictionary<Guid, UserContractDto>> GetByIdsAsync(
+        IEnumerable<Guid> userIds, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<Guid, UserContractDto>();
+        foreach (var id in userIds.Distinct())
+        {
+            var user = await GetByIdAsync(id, cancellationToken);
+            if (user != null) result[id] = user;
+        }
+        return result;
+    }
+
+    /// <summary>Danh sách tài khoản đang hoạt động có đăng ký nhận báo cáo tuần (P2-RPT-02).</summary>
+    Task<List<UserContractDto>> GetActiveUsersByRolesAsync(
+        IEnumerable<string> roles, CancellationToken cancellationToken = default)
+        => Task.FromResult(new List<UserContractDto>());
 }
 
 public sealed record StoreContractDto(
@@ -28,6 +49,18 @@ public interface IStoreLookupContract
 {
     Task<StoreContractDto?> GetByIdAsync(Guid storeId, CancellationToken cancellationToken = default);
     Task<List<StoreContractDto>> GetAllActiveStoresAsync(CancellationToken cancellationToken = default);
+
+    async Task<Dictionary<Guid, StoreContractDto>> GetByIdsAsync(
+        IEnumerable<Guid> storeIds, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<Guid, StoreContractDto>();
+        foreach (var id in storeIds.Distinct())
+        {
+            var store = await GetByIdAsync(id, cancellationToken);
+            if (store != null) result[id] = store;
+        }
+        return result;
+    }
 }
 
 public sealed record ReviewContractDto(
@@ -36,12 +69,29 @@ public sealed record ReviewContractDto(
     int Rating,
     string ReviewText,
     DateTimeOffset ReviewCreatedAt,
-    string Status);
+    string Status,
+    string? CustomerName = null,
+    string? ProductName = null);
 
 public interface IReviewLookupContract
 {
     Task<ReviewContractDto?> GetByIdAsync(Guid reviewId, CancellationToken cancellationToken = default);
     Task<int> GetCountByDateRangeAsync(DateTime? from, DateTime? to, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// P2-OPT-01: Tra cứu danh sách Review bằng 1 câu WHERE Id IN (...) duy nhất.
+    /// </summary>
+    async Task<Dictionary<Guid, ReviewContractDto>> GetByIdsAsync(
+        IEnumerable<Guid> reviewIds, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<Guid, ReviewContractDto>();
+        foreach (var id in reviewIds.Distinct())
+        {
+            var review = await GetByIdAsync(id, cancellationToken);
+            if (review != null) result[id] = review;
+        }
+        return result;
+    }
 }
 
 public sealed record InferenceSummaryContractDto(
@@ -54,5 +104,35 @@ public sealed record InferenceSummaryContractDto(
 public interface IInferenceLookupContract
 {
     Task<InferenceSummaryContractDto?> GetAnalysisByReviewIdAsync(Guid reviewId, CancellationToken cancellationToken = default);
+
+    async Task<Dictionary<Guid, InferenceSummaryContractDto>> GetAnalysesByReviewIdsAsync(
+        IEnumerable<Guid> reviewIds, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<Guid, InferenceSummaryContractDto>();
+        foreach (var id in reviewIds.Distinct())
+        {
+            var analysis = await GetAnalysisByReviewIdAsync(id, cancellationToken);
+            if (analysis != null) result[id] = analysis;
+        }
+        return result;
+    }
 }
 
+/// <summary>
+/// Kết quả sinh câu trả lời ngữ cảnh từ kiến trúc Hybrid ABSA + LLM (HC-04).
+/// </summary>
+public sealed record AiReplyContractDto(string Reply, bool UsedLlm, string Source);
+
+/// <summary>
+/// P2-ENG-00: Hợp đồng cho phép Engagement lấy câu trả lời ngữ cảnh từ HybridLlmReplyService
+/// (thuộc Inference Module) mà không tham chiếu trực tiếp Module Inference.
+/// </summary>
+public interface IAiReplyContract
+{
+    Task<AiReplyContractDto?> GenerateReplyAsync(
+        string reviewText,
+        int rating,
+        string? customerName = null,
+        string? productName = null,
+        CancellationToken cancellationToken = default);
+}
