@@ -146,6 +146,8 @@ public class ReadReviewAIAnalysis
     public Guid ReviewId { get; set; }
     public string OverallSentiment { get; set; } = "POS";
     public float SentimentScore { get; set; }
+    public string? RootCause { get; set; }
+    public string? BusinessRecommendation { get; set; }
     public DateTimeOffset ProcessedAt { get; set; }
 }
 
@@ -171,7 +173,13 @@ public class ReadTicket
     public Guid Id { get; set; }
     public Guid StoreId { get; set; }
     public Guid ReviewId { get; set; }
+    public string Title { get; set; } = "";
+    public string? CustomerName { get; set; }
     public string Status { get; set; } = "OPEN";
     public string Priority { get; set; } = "MEDIUM";
+    public DateTimeOffset? DueAt { get; set; }
+    public bool IsSlaBreached { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
 }
 
