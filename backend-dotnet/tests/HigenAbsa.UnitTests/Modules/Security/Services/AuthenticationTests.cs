@@ -1,6 +1,12 @@
 using BCrypt.Net;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using HigenAbsa.Modules.Security.Application.DTOs;
+using HigenAbsa.Modules.Security.Endpoints;
 using HigenAbsa.UnitTests.Modules.Security.Fixtures;
 
 namespace HigenAbsa.UnitTests.Modules.Security.Services;
@@ -346,6 +352,69 @@ public class AuthenticationTests
         // 2. Act & 3. Assert (Thực thi & Kiểm chứng): Tầng dịch vụ phải từ chối mật khẩu dưới 6 ký tự
         await Assert.ThrowsAnyAsync<Exception>(() =>
             context.AuthService.RegisterAsync(weakPasswordRequest, "127.0.0.1"));
+    }
+
+    private sealed class StubHostEnvironment(string environmentName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+        public string ApplicationName { get; set; } = "HigenAbsa.WebApi";
+        public string ContentRootPath { get; set; } = ".";
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    [Fact]
+    public async Task AuthController_ProductionLoginAndCookieRefresh_SetsHttpOnlyStrictCookieAndMasksBodyToken()
+    {
+        // [P2-OPS-01] Trên Production: RefreshToken bắt buộc gắn HttpOnly; Secure; SameSite=Strict Cookie và ẩn khỏi body JSON
+        using var context = new SecurityTestContext();
+        await context.AuthService.RegisterAsync(new RegisterRequest
+        {
+            Email = "prod@higen.vn",
+            Password = "Password@123",
+            FullName = "Production User"
+        }, "127.0.0.1");
+
+        var controller = new AuthController(
+            context.AuthService,
+            NullLogger<AuthController>.Instance,
+            new StubHostEnvironment(Environments.Production))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        // 1. Login -> phải trả cookie HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh-token và body refresh_token rỗng
+        var loginAction = await controller.Login(new LoginRequest
+        {
+            Email = "prod@higen.vn",
+            Password = "Password@123"
+        });
+        var okLogin = Assert.IsType<OkObjectResult>(loginAction);
+        var loginPayload = Assert.IsType<AuthResponse>(okLogin.Value);
+        Assert.Equal("", loginPayload.RefreshToken);
+        Assert.False(string.IsNullOrWhiteSpace(loginPayload.AccessToken));
+
+        var setCookie = controller.Response.Headers["Set-Cookie"].ToString();
+        Assert.Contains($"{AuthController.RefreshTokenCookieName}=", setCookie);
+        Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"path={AuthController.RefreshTokenCookiePath}", setCookie, StringComparison.OrdinalIgnoreCase);
+
+        // Trích xuất giá trị refresh token từ Set-Cookie để giả lập browser gửi lại Cookie
+        var cookieStart = setCookie.IndexOf($"{AuthController.RefreshTokenCookieName}=", StringComparison.Ordinal) + AuthController.RefreshTokenCookieName.Length + 1;
+        var cookieEnd = setCookie.IndexOf(';', cookieStart);
+        var rawCookieValue = Uri.UnescapeDataString(setCookie[cookieStart..cookieEnd]);
+
+        var refreshHttpContext = new DefaultHttpContext();
+        refreshHttpContext.Request.Headers["Cookie"] = $"{AuthController.RefreshTokenCookieName}={Uri.EscapeDataString(rawCookieValue)}";
+        controller.ControllerContext = new ControllerContext { HttpContext = refreshHttpContext };
+
+        // 2. RefreshToken với body rỗng (chỉ dùng cookie)
+        var refreshAction = await controller.RefreshToken(null);
+        var okRefresh = Assert.IsType<OkObjectResult>(refreshAction);
+        var refreshPayload = Assert.IsType<AuthResponse>(okRefresh.Value);
+        Assert.False(string.IsNullOrWhiteSpace(refreshPayload.AccessToken));
+        Assert.Equal("", refreshPayload.RefreshToken);
     }
 }
 

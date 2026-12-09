@@ -29,8 +29,7 @@ public class LoginRequest
 
 public class RefreshTokenRequest
 {
-    [Required]
-    public string RefreshToken { get; set; } = "";
+    public string? RefreshToken { get; set; }
 }
 
 public class AuthResponse

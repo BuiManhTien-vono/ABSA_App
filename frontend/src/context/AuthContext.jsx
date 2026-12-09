@@ -10,11 +10,14 @@ export function AuthProvider({ children }) {
   });
   const [loading, setLoading] = useState(false);
 
-  // Lưu thông tin auth vào state + localStorage
+  // Lưu thông tin auth vào state + localStorage (Production chỉ dùng HttpOnly Cookie cho refresh_token)
   const saveAuth = (data) => {
-    // Backend trả về snake_case: access_token, refresh_token, user
     localStorage.setItem('absa_token', data.access_token);
-    localStorage.setItem('absa_refresh_token', data.refresh_token);
+    if (!import.meta.env.PROD && data.refresh_token) {
+      localStorage.setItem('absa_refresh_token', data.refresh_token);
+    } else {
+      localStorage.removeItem('absa_refresh_token');
+    }
     localStorage.setItem('absa_user', JSON.stringify(data.user));
     setUser(data.user);
   };
@@ -59,9 +62,7 @@ export function AuthProvider({ children }) {
   // POST /api/v1/auth/logout
   const logout = async () => {
     const refreshToken = localStorage.getItem('absa_refresh_token');
-    if (refreshToken) {
-      apiClient.post('/api/v1/auth/logout', { refresh_token: refreshToken }).catch(() => {});
-    }
+    apiClient.post('/api/v1/auth/logout', refreshToken ? { refresh_token: refreshToken } : {}).catch(() => {});
     clearAuth();
   };
 
