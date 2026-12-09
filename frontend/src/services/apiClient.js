@@ -22,13 +22,21 @@ class ApiClient {
   }
 
   getToken() {
-    return localStorage.getItem('absa_token');
+    return localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+  }
+
+  getActiveStorage() {
+    if (localStorage.getItem('absa_token')) return localStorage;
+    if (sessionStorage.getItem('absa_token')) return sessionStorage;
+    return localStorage;
   }
 
   clearSession() {
-    localStorage.removeItem('absa_token');
-    localStorage.removeItem('absa_refresh_token');
-    localStorage.removeItem('absa_user');
+    for (const storage of [localStorage, sessionStorage]) {
+      storage.removeItem('absa_token');
+      storage.removeItem('absa_refresh_token');
+      storage.removeItem('absa_user');
+    }
   }
 
   async tryRefreshAccessToken() {
@@ -39,7 +47,7 @@ class ApiClient {
     this.refreshPromise = (async () => {
       try {
         const devRefreshToken = !import.meta.env.PROD
-          ? localStorage.getItem('absa_refresh_token')
+          ? (localStorage.getItem('absa_refresh_token') || sessionStorage.getItem('absa_refresh_token'))
           : null;
 
         const resp = await fetch(`${this.baseUrl}/api/v1/auth/refresh-token`, {
@@ -58,14 +66,15 @@ class ApiClient {
           return false;
         }
 
-        localStorage.setItem('absa_token', data.access_token);
+        const storage = this.getActiveStorage();
+        storage.setItem('absa_token', data.access_token);
         if (!import.meta.env.PROD && data.refresh_token) {
-          localStorage.setItem('absa_refresh_token', data.refresh_token);
+          storage.setItem('absa_refresh_token', data.refresh_token);
         } else {
-          localStorage.removeItem('absa_refresh_token');
+          storage.removeItem('absa_refresh_token');
         }
         if (data.user) {
-          localStorage.setItem('absa_user', JSON.stringify(data.user));
+          storage.setItem('absa_user', JSON.stringify(data.user));
         }
         return true;
       } catch {
