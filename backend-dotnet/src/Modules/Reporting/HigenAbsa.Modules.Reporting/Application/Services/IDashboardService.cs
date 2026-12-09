@@ -10,5 +10,12 @@ public interface IDashboardService
     Task<List<NegativeSpikeDto>> GetNegativeSpikesAsync(int days);
     Task<List<RecentReviewDto>> GetRecentReviewsAsync(int count);
     Task<List<AspectSummaryDto>> GetAspectSummaryAsync(Guid? storeId = null);
+    Task<List<KeywordAnalyticsDto>> GetKeywordAnalyticsAsync(
+        Guid? storeId = null,
+        string? platformCode = null,
+        DateTime? from = null,
+        DateTime? to = null,
+        string? sentiment = null,
+        int top = 30);
 }
 

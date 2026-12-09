@@ -374,4 +374,54 @@ public class DashboardAnalyticsTests
         // 3. Assert (Kiểm chứng): Cửa sổ lookback phải được kẹp trần (tối đa <= 365 ngày) nên dữ liệu 500 ngày trước không lọt vào quét toàn DB
         Assert.Empty(spikes);
     }
+
+    [Fact]
+    public async Task GetKeywordAnalyticsAsync_FilterByNegativeSentiment_OrdersByFrequencyAndWeightDesc()
+    {
+        // [P2-RPT-01] Lọc sentiment=NEG trả đúng danh sách từ khóa phàn nàn sắp xếp giảm dần theo tần suất & trọng số; ReportsController có [Authorize]
+        Assert.NotNull(Attribute.GetCustomAttribute(typeof(ReportsController), typeof(AuthorizeAttribute)));
+
+        using var context = new ReportingTestContext();
+        var storeId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        context.DbContext.ReadPlatforms.Add(new ReadPlatform { Id = 1, Code = "SHOPEE", Name = "Shopee" });
+        context.DbContext.ReadStores.Add(new ReadStoreConnection { Id = storeId, StoreName = "Mall", PlatformId = 1, Status = "CONNECTED" });
+
+        var revNeg1 = Guid.NewGuid();
+        var revNeg2 = Guid.NewGuid();
+        var revNeg3 = Guid.NewGuid();
+        var revPos1 = Guid.NewGuid();
+
+        context.DbContext.ReadReviews.AddRange(
+            new ReadReview { Id = revNeg1, StoreId = storeId, Rating = 1, ReviewCreatedAt = now },
+            new ReadReview { Id = revNeg2, StoreId = storeId, Rating = 1, ReviewCreatedAt = now },
+            new ReadReview { Id = revNeg3, StoreId = storeId, Rating = 2, ReviewCreatedAt = now },
+            new ReadReview { Id = revPos1, StoreId = storeId, Rating = 5, ReviewCreatedAt = now });
+
+        context.DbContext.ReadAnalyses.AddRange(
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = revNeg1, OverallSentiment = "NEG", ProcessedAt = now },
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = revNeg2, OverallSentiment = "NEG", ProcessedAt = now },
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = revNeg3, OverallSentiment = "NEG", ProcessedAt = now },
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = revPos1, OverallSentiment = "POS", ProcessedAt = now });
+
+        context.DbContext.ReadKeywords.AddRange(
+            new ReadReviewKeyword { Id = 1, ReviewId = revNeg1, Keyword = "bung chỉ", Weight = 1.45f },
+            new ReadReviewKeyword { Id = 2, ReviewId = revNeg2, Keyword = "bung chỉ", Weight = 1.35f },
+            new ReadReviewKeyword { Id = 3, ReviewId = revNeg3, Keyword = "móp hộp", Weight = 1.20f },
+            new ReadReviewKeyword { Id = 4, ReviewId = revPos1, Keyword = "đóng gói đẹp", Weight = 0.95f });
+
+        await context.DbContext.SaveChangesAsync();
+
+        var negKeywords = await context.DashboardService.GetKeywordAnalyticsAsync(
+            storeId: storeId, platformCode: "SHOPEE", sentiment: "NEG", top: 30);
+
+        Assert.Equal(2, negKeywords.Count);
+        Assert.Equal("bung chỉ", negKeywords[0].Keyword);
+        Assert.Equal(2, negKeywords[0].OccurrenceCount);
+        Assert.Equal("NEG", negKeywords[0].DominantSentiment);
+        Assert.Equal(1.0, negKeywords[0].NegativeRatio);
+        Assert.Equal("móp hộp", negKeywords[1].Keyword);
+        Assert.DoesNotContain(negKeywords, k => k.Keyword == "đóng gói đẹp");
+    }
 }

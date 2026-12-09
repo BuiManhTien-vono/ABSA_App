@@ -63,6 +63,7 @@ public static class InferenceModuleExtensions
         services.AddHostedService<PredictionPersistenceWorker>();
         services.AddScoped<IExcelAnalysisService, ExcelAnalysisService>();
         services.AddScoped<ILabelFeedbackService, LabelFeedbackService>();
+        services.AddScoped<IKeywordBackfillService, KeywordBackfillService>();
 
         services.AddScoped<IInferenceLookupContract, InferenceLookupService>();
         services.AddScoped<IAiReplyContract, AiReplyContractService>();

@@ -18,6 +18,7 @@ public class ReportingDbContext(DbContextOptions<ReportingDbContext> options) : 
     public DbSet<ReadCustomer> ReadCustomers => Set<ReadCustomer>();
     public DbSet<ReadReviewAIAnalysis> ReadAnalyses => Set<ReadReviewAIAnalysis>();
     public DbSet<ReadReviewAspect> ReadAspects => Set<ReadReviewAspect>();
+    public DbSet<ReadReviewKeyword> ReadKeywords => Set<ReadReviewKeyword>();
     public DbSet<ReadTicket> ReadTickets => Set<ReadTicket>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -80,6 +81,12 @@ public class ReportingDbContext(DbContextOptions<ReportingDbContext> options) : 
         modelBuilder.Entity<ReadReviewAspect>(entity =>
         {
             entity.ToTable("ReviewAspects", "inference", t => t.ExcludeFromMigrations());
+            entity.HasKey(e => e.Id);
+        });
+
+        modelBuilder.Entity<ReadReviewKeyword>(entity =>
+        {
+            entity.ToTable("ReviewKeywords", "inference", t => t.ExcludeFromMigrations());
             entity.HasKey(e => e.Id);
         });
 
@@ -149,6 +156,14 @@ public class ReadReviewAspect
     public string MacroCategory { get; set; } = "";
     public string MicroAspect { get; set; } = "";
     public string Sentiment { get; set; } = "POS";
+}
+
+public class ReadReviewKeyword
+{
+    public long Id { get; set; }
+    public Guid ReviewId { get; set; }
+    public string Keyword { get; set; } = "";
+    public float Weight { get; set; }
 }
 
 public class ReadTicket

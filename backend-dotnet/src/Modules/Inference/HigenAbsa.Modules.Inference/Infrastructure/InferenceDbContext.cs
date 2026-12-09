@@ -40,6 +40,7 @@ public class InferenceDbContext : DbContext
             entity.ToTable("ReviewKeywords", SchemaName);
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.ReviewId);
+            entity.HasIndex(e => e.Keyword);
         });
 
         modelBuilder.Entity<LabelFeedback>(entity =>

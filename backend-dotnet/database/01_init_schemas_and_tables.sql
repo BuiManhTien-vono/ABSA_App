@@ -219,6 +219,14 @@ BEGIN
         Weight REAL NOT NULL DEFAULT 1.0
     );
     CREATE INDEX IX_ReviewKeywords_ReviewId ON inference.ReviewKeywords(ReviewId);
+    CREATE INDEX IX_ReviewKeywords_Keyword ON inference.ReviewKeywords(Keyword);
+END
+GO
+
+IF OBJECT_ID('inference.ReviewKeywords', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ReviewKeywords_Keyword' AND object_id = OBJECT_ID('inference.ReviewKeywords'))
+BEGIN
+    CREATE INDEX IX_ReviewKeywords_Keyword ON inference.ReviewKeywords(Keyword);
 END
 GO
 

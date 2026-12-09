@@ -65,3 +65,12 @@ public class AspectSummaryDto
     public int NegativeMentions { get; set; }
 }
 
+public class KeywordAnalyticsDto
+{
+    public string Keyword { get; set; } = "";
+    public int OccurrenceCount { get; set; }
+    public double AvgWeight { get; set; }
+    public double NegativeRatio { get; set; }
+    public string DominantSentiment { get; set; } = "POS";
+}
+

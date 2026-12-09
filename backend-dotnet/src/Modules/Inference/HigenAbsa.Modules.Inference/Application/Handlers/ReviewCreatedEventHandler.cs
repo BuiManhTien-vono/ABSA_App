@@ -62,6 +62,17 @@ public sealed class ReviewCreatedEventHandler(
             });
         }
 
+        var keywords = KeywordExtractor.ExtractFromPrediction(pred.AspectSentiments);
+        foreach (var kw in keywords)
+        {
+            db.ReviewKeywords.Add(new ReviewKeyword
+            {
+                ReviewId = integrationEvent.ReviewId,
+                Keyword = kw.Keyword,
+                Weight = kw.Weight
+            });
+        }
+
         await db.SaveChangesAsync(cancellationToken);
 
         await eventBus.PublishAsync(new ReviewAnalyzedIntegrationEvent(
