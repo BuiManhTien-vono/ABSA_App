@@ -69,7 +69,9 @@ public sealed class ReviewCreatedEventHandler(
             pred.OverallSentiment.Label,
             pred.OverallSentiment.Score,
             pred.Insight?.RootCause,
-            pred.Insight?.SuggestedSellerResponse), cancellationToken);
+            pred.Insight?.SuggestedSellerResponse,
+            integrationEvent.StoreId,
+            integrationEvent.Rating), cancellationToken);
 
         if (pred.OverallSentiment.Label == "NEG")
         {

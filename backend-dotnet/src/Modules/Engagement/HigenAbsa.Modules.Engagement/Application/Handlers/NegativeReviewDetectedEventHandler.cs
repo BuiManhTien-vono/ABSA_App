@@ -8,7 +8,8 @@ namespace HigenAbsa.Modules.Engagement.Application.Handlers;
 
 public sealed class NegativeReviewDetectedEventHandler(
     EngagementDbContext db,
-    INotificationService? notificationService = null) : IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>
+    INotificationService? notificationService = null,
+    INegativeSpikeDetector? spikeDetector = null) : IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>
 {
     public async Task HandleAsync(
         NegativeReviewDetectedIntegrationEvent integrationEvent,
@@ -60,6 +61,19 @@ public sealed class NegativeReviewDetectedEventHandler(
                 referenceId: ticket.Id,
                 referenceType: "TICKET",
                 ct: cancellationToken);
+        }
+
+        if (spikeDetector != null)
+        {
+            int inferredRating = integrationEvent.Priority == "URGENT" ? 1 : integrationEvent.Priority == "HIGH" ? 2 : 3;
+            await spikeDetector.RecordAndCheckSpikeAsync(
+                integrationEvent.StoreId,
+                integrationEvent.ReviewId,
+                "NEG",
+                inferredRating,
+                integrationEvent.Title,
+                integrationEvent.Description,
+                cancellationToken);
         }
     }
 }

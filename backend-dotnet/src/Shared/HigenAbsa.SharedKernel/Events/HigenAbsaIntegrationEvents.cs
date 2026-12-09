@@ -24,7 +24,9 @@ public sealed record ReviewAnalyzedIntegrationEvent(
     string OverallSentiment,
     float Confidence,
     string? RootCause,
-    string? SuggestedResponse) : IIntegrationEvent
+    string? SuggestedResponse,
+    Guid? StoreId = null,
+    int? Rating = null) : IIntegrationEvent
 {
     public Guid EventId { get; } = Guid.NewGuid();
     public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;

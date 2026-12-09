@@ -80,4 +80,65 @@ public class NotificationAndAlertingTests
         Assert.NotNull(Attribute.GetCustomAttribute(typeof(NotificationHub), typeof(AuthorizeAttribute)));
         Assert.NotNull(Attribute.GetCustomAttribute(typeof(NotificationController), typeof(AuthorizeAttribute)));
     }
+
+    [Fact]
+    public async Task NegativeSpikeDetection_ThreeNegReviewsIn60Min_CreatesCriticalSpikeAndSendsTelegramAndWebhook()
+    {
+        // [P2-ENG-02] Gửi liên tiếp 3 đánh giá NEG/MIXED cho cùng 1 gian hàng trong 60 phút -> 1 thông báo CRITICAL NEGATIVE_SPIKE + bắn Telegram/Webhook
+        using var context = new EngagementTestContext();
+        context.AlertingOptions.TelegramBotToken = "test-bot-token";
+        context.AlertingOptions.TelegramChatId = "-100999";
+        context.AlertingOptions.WebhookUrl = "https://hooks.zalo-oa.local/alert";
+        context.AlertingOptions.NegativeSpikeThreshold = 3;
+        context.AlertingOptions.NegativeSpikeWindowMinutes = 60;
+
+        var storeId = Guid.NewGuid();
+        for (int i = 1; i <= 3; i++)
+        {
+            await context.ReviewAnalyzedHandler.HandleAsync(new ReviewAnalyzedIntegrationEvent(
+                Guid.NewGuid(),
+                i == 2 ? "MIXED" : "NEG",
+                0.93f,
+                $"Lỗi #{i}",
+                "Xin lỗi",
+                StoreId: storeId,
+                Rating: 1));
+        }
+
+        var spikes = await context.DbContext.Notifications
+            .Where(n => n.StoreId == storeId && n.Type == "NEGATIVE_SPIKE")
+            .ToListAsync();
+        var spike = Assert.Single(spikes);
+        Assert.Equal("CRITICAL", spike.Severity);
+
+        // Kiểm chứng Telegram & Generic Webhook nhận đủ payload cho CRITICAL spike (và các cảnh báo WARNING 1 sao)
+        Assert.Contains(context.AlertHttpHandler.Requests, r =>
+            r.Uri!.ToString().Contains("/bottest-bot-token/sendMessage") && r.Body.Contains("NEGATIVE_SPIKE") || r.Body.Contains("CRITICAL"));
+        Assert.Contains(context.AlertHttpHandler.Requests, r =>
+            r.Uri!.ToString() == "https://hooks.zalo-oa.local/alert" && r.Body.Contains("NEGATIVE_SPIKE"));
+    }
+
+    [Fact]
+    public async Task ExternalAlertWebhookClient_Http500OrNetworkFailure_IsFaultIsolatedAndPersistsTicketAndNotification()
+    {
+        // [P2-ENG-02] Khi Webhook trả HTTP 500 hoặc ném HttpRequestException -> 0 exception văng ra, Review/Ticket vẫn lưu đầy đủ
+        using var context = new EngagementTestContext();
+        context.AlertingOptions.TelegramBotToken = "bot-fail";
+        context.AlertingOptions.TelegramChatId = "123";
+        context.AlertingOptions.WebhookUrl = "https://webhook.broken.local/notify";
+        context.AlertHttpHandler.CustomResponder = req =>
+            req.RequestUri!.Host.Contains("telegram")
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
+                : throw new HttpRequestException("Network unreachable");
+
+        var reviewId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+
+        await context.NegativeReviewHandler.HandleAsync(new NegativeReviewDetectedIntegrationEvent(
+            reviewId, storeId, "Khách B", "", "Đánh giá 1 sao", "Hàng hỏng hoàn toàn", "URGENT"));
+
+        Assert.Single(context.DbContext.Tickets.Where(t => t.ReviewId == reviewId));
+        Assert.Contains(context.DbContext.Notifications, n => n.ReferenceId == reviewId && n.Type == "NEGATIVE_REVIEW");
+        Assert.True(context.AlertHttpHandler.Requests.Count >= 2);
+    }
 }

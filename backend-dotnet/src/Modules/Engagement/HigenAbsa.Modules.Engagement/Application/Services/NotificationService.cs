@@ -11,6 +11,7 @@ namespace HigenAbsa.Modules.Engagement.Application.Services;
 public class NotificationService(
     EngagementDbContext db,
     IHubContext<NotificationHub>? hubContext = null,
+    IExternalAlertClient? externalAlertClient = null,
     ILogger<NotificationService>? logger = null) : INotificationService
 {
     public async Task<NotificationDto> CreateAndDispatchAsync(
@@ -59,6 +60,20 @@ public class NotificationService(
             {
                 // Cô lập lỗi SignalR để không làm hỏng luồng nghiệp vụ chính
                 logger?.LogWarning(ex, "Failed to push SignalR notification {NotificationId}.", entity.Id);
+            }
+        }
+
+        if (externalAlertClient != null &&
+            (dto.Severity == "CRITICAL" || (dto.Type == "NEGATIVE_REVIEW" && dto.Severity == "WARNING")))
+        {
+            try
+            {
+                await externalAlertClient.SendAlertAsync(dto, ct);
+            }
+            catch (Exception ex)
+            {
+                // Cô lập lỗi mạng kênh cảnh báo ngoài
+                logger?.LogWarning(ex, "External alert dispatch failed for notification {NotificationId}.", entity.Id);
             }
         }
 

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using HigenAbsa.Modules.Engagement.Application.DTOs;
 using HigenAbsa.Modules.Engagement.Application.Handlers;
 using HigenAbsa.Modules.Engagement.Application.Services;
 using HigenAbsa.Modules.Engagement.Infrastructure;
@@ -25,17 +26,29 @@ public static class EngagementModuleExtensions
                 sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
             }));
 
+        var alertingOptions = configuration.GetSection(AlertingOptions.SectionName).Get<AlertingOptions>()
+            ?? new AlertingOptions();
+        services.AddSingleton(alertingOptions);
+
+        services.AddHttpClient<IExternalAlertClient, ExternalAlertWebhookClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(5);
+        }).AddStandardResilienceHandler();
+
         services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<INegativeSpikeDetector, NegativeSpikeDetector>();
         services.AddScoped<IResponseService, ResponseService>();
         services.AddScoped<ITicketService, TicketService>();
         services.AddHostedService<DelayedReplyDispatchWorker>();
 
         services.AddScoped<NegativeReviewDetectedEventHandler>();
         services.AddScoped<ReviewCreatedEventHandler>();
+        services.AddScoped<EngagementReviewAnalyzedEventHandler>();
 
         // Register Integration Event Handlers with the in-memory bus
         services.AddTransient<IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>, NegativeReviewDetectedEventHandler>();
         services.AddTransient<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
+        services.AddTransient<IIntegrationEventHandler<ReviewAnalyzedIntegrationEvent>, EngagementReviewAnalyzedEventHandler>();
 
         services.AddControllers()
             .AddApplicationPart(typeof(EngagementModuleExtensions).Assembly);

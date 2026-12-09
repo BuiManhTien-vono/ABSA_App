@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using HigenAbsa.Modules.Engagement.Application.DTOs;
 using HigenAbsa.Modules.Engagement.Application.Handlers;
 using HigenAbsa.Modules.Engagement.Application.Services;
 using HigenAbsa.Modules.Engagement.Endpoints;
@@ -21,11 +23,16 @@ public sealed class EngagementTestContext : IDisposable
     public FakeInferenceLookup InferenceLookup { get; }
     public FakeAiReply AiReply { get; }
     public SpyNotificationHubContext HubContext { get; }
+    public SpyHttpMessageHandler AlertHttpHandler { get; }
+    public AlertingOptions AlertingOptions { get; }
 
+    public ExternalAlertWebhookClient ExternalAlertClient { get; }
     public NotificationService NotificationService { get; }
+    public NegativeSpikeDetector SpikeDetector { get; }
     public TicketService TicketService { get; }
     public ResponseService ResponseService { get; }
     public NegativeReviewDetectedEventHandler NegativeReviewHandler { get; }
+    public EngagementReviewAnalyzedEventHandler ReviewAnalyzedHandler { get; }
     public ReviewCreatedEventHandler ReviewCreatedHandler { get; }
 
     public EngagementTestContext()
@@ -41,8 +48,16 @@ public sealed class EngagementTestContext : IDisposable
         InferenceLookup = new FakeInferenceLookup();
         AiReply = new FakeAiReply();
         HubContext = new SpyNotificationHubContext();
+        AlertHttpHandler = new SpyHttpMessageHandler();
+        AlertingOptions = new AlertingOptions();
 
-        NotificationService = new NotificationService(DbContext, HubContext);
+        ExternalAlertClient = new ExternalAlertWebhookClient(
+            new HttpClient(AlertHttpHandler),
+            AlertingOptions,
+            NullLogger<ExternalAlertWebhookClient>.Instance);
+
+        NotificationService = new NotificationService(DbContext, HubContext, ExternalAlertClient);
+        SpikeDetector = new NegativeSpikeDetector(DbContext, NotificationService, AlertingOptions);
 
         TicketService = new TicketService(
             DbContext,
@@ -57,7 +72,8 @@ public sealed class EngagementTestContext : IDisposable
             StoreLookup,
             UserLookup);
 
-        NegativeReviewHandler = new NegativeReviewDetectedEventHandler(DbContext, NotificationService);
+        NegativeReviewHandler = new NegativeReviewDetectedEventHandler(DbContext, NotificationService, SpikeDetector);
+        ReviewAnalyzedHandler = new EngagementReviewAnalyzedEventHandler(SpikeDetector);
         ReviewCreatedHandler = new ReviewCreatedEventHandler(
             DbContext,
             ReviewLookup,
@@ -236,5 +252,22 @@ public sealed class SpyNotificationHubContext : IHubContext<NotificationHub>
     {
         public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+}
+
+public sealed class SpyHttpMessageHandler : HttpMessageHandler
+{
+    public List<(Uri? Uri, string Body)> Requests { get; } = [];
+    public Func<HttpRequestMessage, HttpResponseMessage>? CustomResponder { get; set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = request.Content != null ? await request.Content.ReadAsStringAsync(cancellationToken) : "";
+        Requests.Add((request.RequestUri, body));
+
+        if (CustomResponder != null)
+            return CustomResponder(request);
+
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
     }
 }
