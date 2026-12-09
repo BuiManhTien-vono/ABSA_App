@@ -28,6 +28,22 @@ services:
       timeout: 3s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: higen-rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER:-guest}
+      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD:-guest}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
   db-init:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: higen-db-init
@@ -63,18 +79,63 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       db-init:
         condition: service_completed_successfully
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=HigenAbsaDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-HigenAbsa@2026!};TrustServerCertificate=True;MultipleActiveResultSets=true;
       - ConnectionStrings__Redis=${REDIS_CONNECTION_STRING:-redis:6379}
+      - Messaging__UseRabbitMq=true
+      - Messaging__UseOutbox=true
+      - Messaging__DisableLocalInferenceConsumer=true
+      - Messaging__EnableOutboxRelay=true
+      - Messaging__RabbitMqHost=rabbitmq
+      - Messaging__RabbitMqUsername=${RABBITMQ_USER:-guest}
+      - Messaging__RabbitMqPassword=${RABBITMQ_PASSWORD:-guest}
       - Jwt__SecretKey=${JWT_SECRET_KEY:-CHANGE_ME_IN_ENV_HIGEN_ABSA_SECRET_KEY_AT_LEAST_32_CHARS_2026}
       - Cors__AllowedOrigins__0=${CORS_ALLOWED_ORIGIN_0:-http://localhost:5173}
       - Cors__AllowedOrigins__1=${CORS_ALLOWED_ORIGIN_1:-http://localhost:3000}
       - Lazada__AppKey=${LAZADA_APP_KEY:-}
       - Lazada__AppSecret=${LAZADA_APP_SECRET:-}
       - Lazada__CallbackUrl=${LAZADA_CALLBACK_URL:-}
+      - Absa__ModelDir=/app/models
+      - Absa__BatchSize=8
+      - Absa__PreferQuantizedInt8=true
+      - LlmReply__Enabled=${LLM_REPLY_ENABLED:-false}
+      - LlmReply__Provider=${LLM_REPLY_PROVIDER:-Gemini}
+      - LlmReply__ApiKey=${LLM_REPLY_API_KEY:-}
+      - LlmReply__Model=${LLM_REPLY_MODEL:-gemini-2.0-flash}
+      - LlmReply__BaseUrl=${LLM_REPLY_BASE_URL:-}
+    volumes:
+      - ./ai-service/models/visobert_absa_v8:/app/models:ro
+      - dataprotection_keys:/home/app/.aspnet/DataProtection-Keys
+
+  inference-worker:
+    build:
+      context: ./backend-dotnet
+      dockerfile: Dockerfile.worker
+    image: higen-inference-worker:latest
+    restart: unless-stopped
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      - DOTNET_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
+      - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=HigenAbsaDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-HigenAbsa@2026!};TrustServerCertificate=True;MultipleActiveResultSets=true;
+      - Messaging__UseRabbitMq=true
+      - Messaging__UseOutbox=true
+      - Messaging__DisableLocalInferenceConsumer=false
+      - Messaging__EnableOutboxRelay=true
+      - Messaging__RabbitMqHost=rabbitmq
+      - Messaging__RabbitMqUsername=${RABBITMQ_USER:-guest}
+      - Messaging__RabbitMqPassword=${RABBITMQ_PASSWORD:-guest}
+      - Messaging__WorkerConcurrency=${INFERENCE_WORKER_CONCURRENCY:-4}
       - Absa__ModelDir=/app/models
       - Absa__BatchSize=8
       - Absa__PreferQuantizedInt8=true

@@ -565,3 +565,32 @@ END
 CLOSE cur;
 DEALLOCATE cur;
 GO
+
+-- =============================================================================
+-- P3-SAAS-02: SCHEMA messaging & BẢNG OutboxMessages CHO TRANSACTIONAL OUTBOX
+-- =============================================================================
+IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = N'messaging')
+    EXEC('CREATE SCHEMA [messaging]');
+GO
+
+IF OBJECT_ID('messaging.OutboxMessages', 'U') IS NULL
+BEGIN
+    CREATE TABLE messaging.OutboxMessages (
+        Id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        EventId UNIQUEIDENTIFIER NOT NULL,
+        TenantId UNIQUEIDENTIFIER NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001',
+        EventType NVARCHAR(500) NOT NULL,
+        PayloadJson NVARCHAR(MAX) NOT NULL,
+        OccurredOnUtc DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+        ProcessedOnUtc DATETIMEOFFSET NULL,
+        RetryCount INT NOT NULL DEFAULT 0,
+        NextRetryAtUtc DATETIMEOFFSET NULL,
+        LastError NVARCHAR(2000) NULL,
+        IsDeadLettered BIT NOT NULL DEFAULT 0,
+        LockedBy NVARCHAR(128) NULL,
+        LockedUntilUtc DATETIMEOFFSET NULL
+    );
+    CREATE UNIQUE INDEX IX_OutboxMessages_EventId ON messaging.OutboxMessages(EventId);
+    CREATE INDEX IX_OutboxMessages_Relay ON messaging.OutboxMessages(IsDeadLettered, ProcessedOnUtc, NextRetryAtUtc);
+END
+GO

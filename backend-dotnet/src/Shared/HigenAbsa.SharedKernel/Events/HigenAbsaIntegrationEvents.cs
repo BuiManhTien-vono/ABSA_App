@@ -1,3 +1,5 @@
+using HigenAbsa.SharedKernel.Tenancy;
+
 namespace HigenAbsa.SharedKernel.Events;
 
 /// <summary>
@@ -14,6 +16,7 @@ public sealed record ReviewCreatedIntegrationEvent(
 {
     public Guid EventId { get; } = Guid.NewGuid();
     public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
 }
 
 /// <summary>
@@ -30,6 +33,7 @@ public sealed record ReviewAnalyzedIntegrationEvent(
 {
     public Guid EventId { get; } = Guid.NewGuid();
     public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
 }
 
 /// <summary>
@@ -47,6 +51,7 @@ public sealed record NegativeReviewDetectedIntegrationEvent(
 {
     public Guid EventId { get; } = Guid.NewGuid();
     public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
 }
 
 /// <summary>
@@ -62,5 +67,6 @@ public sealed record UserAuditIntegrationEvent(
 {
     public Guid EventId { get; } = Guid.NewGuid();
     public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
 }
 

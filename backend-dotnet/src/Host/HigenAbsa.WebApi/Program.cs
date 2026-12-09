@@ -68,6 +68,7 @@ builder.Services.AddValidatorsFromAssemblies([
 // 4. Hạ tầng dùng chung (Data Protection, MemoryCache, DistributedCache, EventBus)
 builder.Services.AddHttpClient();
 builder.Services.AddSharedInfrastructure();
+builder.Services.AddDistributedMessaging(builder.Configuration, registerWebApiConsumers: true, isInferenceWorkerHost: false);
 
 // Tự động nâng cấp IDistributedCache sang Redis nếu cấu hình ConnectionStrings:Redis
 var redisConnection = builder.Configuration.GetConnectionString("Redis");

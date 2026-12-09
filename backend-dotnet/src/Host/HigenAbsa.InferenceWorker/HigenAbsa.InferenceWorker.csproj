@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\HigenAbsa.SharedKernel\HigenAbsa.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\Infrastructure\HigenAbsa.Infrastructure\HigenAbsa.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Inference\HigenAbsa.Modules.Inference\HigenAbsa.Modules.Inference.csproj" />
+    <ProjectReference Include="..\..\Modules\Security\HigenAbsa.Modules.Security\HigenAbsa.Modules.Security.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MassTransit" />
+    <PackageReference Include="MassTransit.RabbitMQ" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="Serilog.AspNetCore" />
+  </ItemGroup>
+
+</Project>

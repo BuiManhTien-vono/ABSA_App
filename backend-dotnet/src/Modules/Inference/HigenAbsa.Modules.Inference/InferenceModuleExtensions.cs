@@ -71,7 +71,12 @@ public static class InferenceModuleExtensions
 
         services.AddScoped<IInferenceLookupContract, InferenceLookupService>();
         services.AddScoped<IAiReplyContract, AiReplyContractService>();
-        services.AddScoped<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
+
+        var disableLocalInferenceConsumer = configuration.GetValue<bool>("Messaging:DisableLocalInferenceConsumer");
+        if (!disableLocalInferenceConsumer)
+        {
+            services.AddScoped<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
+        }
 
         return services;
     }
