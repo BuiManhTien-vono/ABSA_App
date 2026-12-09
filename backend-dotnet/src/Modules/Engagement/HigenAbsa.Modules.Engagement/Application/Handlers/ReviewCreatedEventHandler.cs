@@ -182,6 +182,8 @@ public sealed class ReviewCreatedEventHandler(
                     Description = integrationEvent.ReviewText,
                     Priority = priority,
                     Status = "OPEN",
+                    DueAt = TicketSlaPolicy.CalculateDueAt(priority, now),
+                    IsSlaBreached = false,
                     CreatedAt = now
                 });
             }

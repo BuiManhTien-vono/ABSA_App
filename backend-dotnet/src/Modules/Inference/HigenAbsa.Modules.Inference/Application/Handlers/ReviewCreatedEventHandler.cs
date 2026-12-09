@@ -75,6 +75,9 @@ public sealed class ReviewCreatedEventHandler(
 
         if (pred.OverallSentiment.Label == "NEG")
         {
+            var priority = integrationEvent.Rating <= 1 ? "URGENT"
+                : integrationEvent.Rating == 2 ? "HIGH"
+                : "MEDIUM";
             await eventBus.PublishAsync(new NegativeReviewDetectedIntegrationEvent(
                 integrationEvent.ReviewId,
                 integrationEvent.StoreId,
@@ -82,7 +85,7 @@ public sealed class ReviewCreatedEventHandler(
                 "",
                 $"Đánh giá tiêu cực {integrationEvent.Rating} sao",
                 integrationEvent.ReviewText,
-                integrationEvent.Rating <= 2 ? "HIGH" : "MEDIUM"), cancellationToken);
+                priority), cancellationToken);
         }
     }
 }

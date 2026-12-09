@@ -46,6 +46,7 @@ public class EngagementDbContext(DbContextOptions<EngagementDbContext> options) 
             entity.ToTable("Tickets", SchemaName);
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => new { e.AssignedToUserId, e.Status });
+            entity.HasIndex(e => new { e.Status, e.IsSlaBreached, e.DueAt });
             entity.Property(e => e.Title).HasMaxLength(255).IsRequired();
         });
 

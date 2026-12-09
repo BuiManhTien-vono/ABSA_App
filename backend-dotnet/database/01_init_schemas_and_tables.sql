@@ -322,12 +322,24 @@ BEGIN
         AssignedToUserId UNIQUEIDENTIFIER NULL,
         ResolutionNote NVARCHAR(MAX) NULL,
         ResolvedAt DATETIMEOFFSET NULL,
+        DueAt DATETIMEOFFSET NULL,
+        IsSlaBreached BIT NOT NULL DEFAULT 0,
+        EscalatedAt DATETIMEOFFSET NULL,
         CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
         UpdatedAt DATETIMEOFFSET NULL
     );
     CREATE INDEX IX_Tickets_AssignedToUserId_Status ON engagement.Tickets(AssignedToUserId, Status);
     CREATE INDEX IX_Tickets_ReviewId ON engagement.Tickets(ReviewId);
+    CREATE INDEX IX_Tickets_Status_IsSlaBreached_DueAt ON engagement.Tickets(Status, IsSlaBreached, DueAt);
 END
+GO
+
+IF COL_LENGTH('engagement.Tickets', 'DueAt') IS NULL
+    ALTER TABLE engagement.Tickets ADD DueAt DATETIMEOFFSET NULL;
+IF COL_LENGTH('engagement.Tickets', 'IsSlaBreached') IS NULL
+    ALTER TABLE engagement.Tickets ADD IsSlaBreached BIT NOT NULL DEFAULT 0;
+IF COL_LENGTH('engagement.Tickets', 'EscalatedAt') IS NULL
+    ALTER TABLE engagement.Tickets ADD EscalatedAt DATETIMEOFFSET NULL;
 GO
 
 IF OBJECT_ID('engagement.Notifications', 'U') IS NULL

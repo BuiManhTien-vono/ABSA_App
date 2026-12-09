@@ -109,6 +109,10 @@ public class Ticket : BaseEntity
     public string? ResolutionNote { get; set; }
 
     public DateTimeOffset? ResolvedAt { get; set; }
+
+    public DateTimeOffset? DueAt { get; set; }
+    public bool IsSlaBreached { get; set; } = false;
+    public DateTimeOffset? EscalatedAt { get; set; }
 }
 
 [Table("Notifications", Schema = "engagement")]

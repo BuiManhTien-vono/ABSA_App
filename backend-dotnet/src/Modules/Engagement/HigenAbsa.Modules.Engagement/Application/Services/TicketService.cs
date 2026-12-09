@@ -69,7 +69,10 @@ public class TicketService(
                 Priority = t.Priority,
                 Status = t.Status,
                 CreatedAt = t.CreatedAt,
-                ResolvedAt = t.ResolvedAt
+                ResolvedAt = t.ResolvedAt,
+                DueAt = t.DueAt,
+                IsSlaBreached = t.IsSlaBreached,
+                EscalatedAt = t.EscalatedAt
             });
         }
 
@@ -107,6 +110,9 @@ public class TicketService(
             Status = ticket.Status,
             CreatedAt = ticket.CreatedAt,
             ResolvedAt = ticket.ResolvedAt,
+            DueAt = ticket.DueAt,
+            IsSlaBreached = ticket.IsSlaBreached,
+            EscalatedAt = ticket.EscalatedAt,
             CustomerId = ticket.CustomerId,
             AssignedToUserId = ticket.AssignedToUserId,
             ResolutionNotes = ticket.ResolutionNote,
@@ -197,6 +203,7 @@ public class TicketService(
 
         var urgentCount = await db.Tickets.CountAsync(t => t.Priority == "URGENT" && t.Status != "RESOLVED" && t.Status != "CLOSED");
         var highCount = await db.Tickets.CountAsync(t => t.Priority == "HIGH" && t.Status != "RESOLVED" && t.Status != "CLOSED");
+        var slaBreachedCount = await db.Tickets.CountAsync(t => t.IsSlaBreached);
 
         var byAssigneeGroup = await db.Tickets
             .GroupBy(t => t.AssignedToUserId)
@@ -244,7 +251,50 @@ public class TicketService(
             TotalCount = openCount + inProgressCount + resolvedCount + closedCount,
             UrgentCount = urgentCount,
             HighCount = highCount,
+            SlaBreachedCount = slaBreachedCount,
             ByAssignee = byAssignee
         };
+    }
+
+    public async Task<int> EscalateOverdueTicketsAsync(DateTimeOffset nowUtc, CancellationToken ct = default)
+    {
+        var overdueTickets = await db.Tickets
+            .Where(t => (t.Status == "OPEN" || t.Status == "IN_PROGRESS")
+                && !t.IsSlaBreached
+                && t.DueAt != null
+                && t.DueAt < nowUtc)
+            .ToListAsync(ct);
+
+        if (overdueTickets.Count == 0)
+            return 0;
+
+        foreach (var ticket in overdueTickets)
+        {
+            ticket.IsSlaBreached = true;
+            ticket.EscalatedAt = nowUtc;
+            ticket.Priority = TicketSlaPolicy.EscalatePriority(ticket.Priority);
+            ticket.UpdatedAt = nowUtc;
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        if (notificationService != null)
+        {
+            foreach (var ticket in overdueTickets)
+            {
+                await notificationService.CreateAndDispatchAsync(
+                    userId: ticket.AssignedToUserId,
+                    storeId: ticket.StoreId,
+                    type: "SLA_BREACHED",
+                    severity: "CRITICAL",
+                    title: $"Vi phạm SLA Ticket [{ticket.Priority}]: {ticket.Title}",
+                    message: $"Ticket quá hạn xử lý ({ticket.DueAt:HH:mm dd/MM}) và đã tự động leo thang lên mức {ticket.Priority}.",
+                    referenceId: ticket.Id,
+                    referenceType: "TICKET",
+                    ct: ct);
+            }
+        }
+
+        return overdueTickets.Count;
     }
 }

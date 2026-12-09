@@ -19,6 +19,7 @@ public sealed class NegativeReviewDetectedEventHandler(
             .AnyAsync(t => t.ReviewId == integrationEvent.ReviewId, cancellationToken);
         if (existing) return;
 
+        var now = DateTimeOffset.UtcNow;
         var ticket = new Ticket
         {
             Id = Guid.NewGuid(),
@@ -30,7 +31,9 @@ public sealed class NegativeReviewDetectedEventHandler(
             Description = integrationEvent.Description,
             Priority = integrationEvent.Priority,
             Status = "OPEN",
-            CreatedAt = DateTimeOffset.UtcNow
+            DueAt = TicketSlaPolicy.CalculateDueAt(integrationEvent.Priority, now),
+            IsSlaBreached = false,
+            CreatedAt = now
         };
 
         db.Tickets.Add(ticket);

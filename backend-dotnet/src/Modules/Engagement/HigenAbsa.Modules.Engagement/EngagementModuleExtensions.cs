@@ -40,6 +40,7 @@ public static class EngagementModuleExtensions
         services.AddScoped<IResponseService, ResponseService>();
         services.AddScoped<ITicketService, TicketService>();
         services.AddHostedService<DelayedReplyDispatchWorker>();
+        services.AddHostedService<TicketSlaEscalationWorker>();
 
         services.AddScoped<NegativeReviewDetectedEventHandler>();
         services.AddScoped<ReviewCreatedEventHandler>();

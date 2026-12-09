@@ -14,6 +14,9 @@ public class TicketListDto
     public string Status { get; set; } = "OPEN";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? ResolvedAt { get; set; }
+    public DateTimeOffset? DueAt { get; set; }
+    public bool IsSlaBreached { get; set; }
+    public DateTimeOffset? EscalatedAt { get; set; }
 }
 
 public class TicketDetailDto : TicketListDto
@@ -56,6 +59,7 @@ public class TicketStatsDto
     public int TotalCount { get; set; }
     public int UrgentCount { get; set; }
     public int HighCount { get; set; }
+    public int SlaBreachedCount { get; set; }
     public List<TicketAssigneeStats> ByAssignee { get; set; } = [];
 }
 
