@@ -48,7 +48,7 @@ public sealed class ChangePasswordRequestValidator : AbstractValidator<ChangePas
 
 public sealed class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
 {
-    private static readonly string[] ValidRoles = ["ADMIN", "STORE_MANAGER", "CSKH_STAFF"];
+    private static readonly string[] ValidRoles = ["SUPER_ADMIN", "ADMIN", "STORE_MANAGER", "CSKH_STAFF"];
 
     public CreateUserRequestValidator()
     {
@@ -57,6 +57,6 @@ public sealed class CreateUserRequestValidator : AbstractValidator<CreateUserReq
         RuleFor(x => x.FullName).NotEmpty().MinimumLength(2).MaximumLength(200);
         RuleFor(x => x.Role)
             .Must(r => ValidRoles.Contains(r))
-            .WithMessage("Role must be ADMIN, STORE_MANAGER, or CSKH_STAFF.");
+            .WithMessage("Role must be SUPER_ADMIN, ADMIN, STORE_MANAGER, or CSKH_STAFF.");
     }
 }

@@ -8,4 +8,8 @@
     <ProjectReference Include="..\..\Shared\HigenAbsa.SharedKernel\HigenAbsa.SharedKernel.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+  </ItemGroup>
+
 </Project>

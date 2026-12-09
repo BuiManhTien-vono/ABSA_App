@@ -1,13 +1,22 @@
 using Microsoft.EntityFrameworkCore;
 using HigenAbsa.Modules.CoreSync.Domain;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.CoreSync.Infrastructure;
 
 public class CoreSyncDbContext : DbContext
 {
     public const string SchemaName = "coresync";
+    private readonly ITenantProvider? _tenantProvider;
 
-    public CoreSyncDbContext(DbContextOptions<CoreSyncDbContext> options) : base(options) { }
+    public CoreSyncDbContext(
+        DbContextOptions<CoreSyncDbContext> options,
+        ITenantProvider? tenantProvider = null) : base(options)
+    {
+        _tenantProvider = tenantProvider;
+    }
+
+    public Guid CurrentTenantId => _tenantProvider?.CurrentTenantId ?? TenantConstants.DefaultTenantId;
 
     public DbSet<Platform> Platforms => Set<Platform>();
     public DbSet<StoreConnection> StoreConnections => Set<StoreConnection>();
@@ -31,6 +40,8 @@ public class CoreSyncDbContext : DbContext
         {
             entity.ToTable("StoreConnections", SchemaName);
             entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.TenantId);
+            entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
             entity.HasOne(e => e.Platform)
                   .WithMany(p => p.Stores)
                   .HasForeignKey(e => e.PlatformId)
@@ -41,6 +52,8 @@ public class CoreSyncDbContext : DbContext
         {
             entity.ToTable("Products", SchemaName);
             entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.TenantId);
+            entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
             entity.HasOne(e => e.Store)
                   .WithMany(s => s.Products)
                   .HasForeignKey(e => e.StoreId)
@@ -51,6 +64,8 @@ public class CoreSyncDbContext : DbContext
         {
             entity.ToTable("Customers", SchemaName);
             entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.TenantId);
+            entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
         });
 
         modelBuilder.Entity<Review>(entity =>
@@ -60,6 +75,8 @@ public class CoreSyncDbContext : DbContext
             entity.HasIndex(e => e.PlatformReviewId).IsUnique();
             entity.HasIndex(e => new { e.StoreId, e.Status, e.Rating });
             entity.HasIndex(e => e.ReviewCreatedAt);
+            entity.HasIndex(e => e.TenantId);
+            entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
 
             entity.HasOne(e => e.Store)
                   .WithMany(s => s.Reviews)
@@ -87,4 +104,3 @@ public class CoreSyncDbContext : DbContext
         );
     }
 }
-

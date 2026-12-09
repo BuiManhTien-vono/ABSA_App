@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using HigenAbsa.SharedKernel.Domain;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Inference.Domain;
 
@@ -31,10 +32,12 @@ public class ReviewAIAnalysis : BaseEntity
 }
 
 [Table("ReviewAspects", Schema = "inference")]
-public class ReviewAspect
+public class ReviewAspect : ITenantEntity
 {
     [Key]
     public long Id { get; set; }
+
+    public Guid TenantId { get; set; } = TenantConstants.DefaultTenantId;
 
     public Guid ReviewId { get; set; } // Logical reference to coresync.Reviews(Id)
 
@@ -65,10 +68,12 @@ public class ReviewAspect
 }
 
 [Table("ReviewKeywords", Schema = "inference")]
-public class ReviewKeyword
+public class ReviewKeyword : ITenantEntity
 {
     [Key]
     public long Id { get; set; }
+
+    public Guid TenantId { get; set; } = TenantConstants.DefaultTenantId;
 
     public Guid ReviewId { get; set; } // Logical reference to coresync.Reviews(Id)
 

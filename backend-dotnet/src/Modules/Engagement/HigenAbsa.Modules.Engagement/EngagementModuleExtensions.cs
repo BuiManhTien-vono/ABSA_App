@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using HigenAbsa.Modules.Engagement.Application.DTOs;
@@ -19,12 +20,15 @@ public static class EngagementModuleExtensions
             ?? configuration.GetConnectionString("SqlDefault")
             ?? "Server=localhost;Database=HigenAbsaDb;Trusted_Connection=True;TrustServerCertificate=True;";
 
-        services.AddDbContext<EngagementDbContext>(options =>
+        services.AddDbContext<EngagementDbContext>((sp, options) =>
+        {
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", EngagementDbContext.SchemaName);
                 sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
-            }));
+            });
+            options.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
         var alertingOptions = configuration.GetSection(AlertingOptions.SectionName).Get<AlertingOptions>()
             ?? new AlertingOptions();

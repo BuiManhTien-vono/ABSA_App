@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using HigenAbsa.SharedKernel.Tenancy;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HigenAbsa.WebApi.Middleware;
@@ -24,6 +25,24 @@ public sealed class GlobalExceptionMiddleware(
         try
         {
             await next(context);
+        }
+        catch (TenantAccessDeniedException ex)
+        {
+            if (context.Response.HasStarted)
+                throw;
+
+            context.Response.ContentType = "application/problem+json";
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            var problem = new ProblemDetails
+            {
+                Type = "https://tools.ietf.org/html/rfc9110#section-15.5.4",
+                Title = "Forbidden",
+                Status = StatusCodes.Status403Forbidden,
+                Detail = ex.Message,
+                Instance = context.Request.Path
+            };
+            problem.Extensions["error"] = "CROSS_TENANT_ACCESS_DENIED";
+            await context.Response.WriteAsync(JsonSerializer.Serialize(problem, SerializerOptions));
         }
         catch (Exception ex)
         {

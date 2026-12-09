@@ -27,6 +27,29 @@ GO
 -- 1. SCHEMA: security
 -- =============================================================================
 
+IF OBJECT_ID('security.Tenants', 'U') IS NULL
+BEGIN
+    CREATE TABLE security.Tenants (
+        Id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        Name NVARCHAR(200) NOT NULL,
+        PlanTier NVARCHAR(50) NOT NULL DEFAULT 'PRO',
+        IsActive BIT NOT NULL DEFAULT 1,
+        QuotaPerMonth INT NOT NULL DEFAULT 10000,
+        UsedQuotaThisMonth INT NOT NULL DEFAULT 0,
+        QuotaPeriodStart DATETIMEOFFSET NOT NULL DEFAULT '2026-01-01T00:00:00+00:00',
+        CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+        UpdatedAt DATETIMEOFFSET NULL
+    );
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM security.Tenants WHERE Id = '00000000-0000-0000-0000-000000000001')
+BEGIN
+    INSERT INTO security.Tenants (Id, Name, PlanTier, IsActive, QuotaPerMonth, UsedQuotaThisMonth, QuotaPeriodStart, CreatedAt)
+    VALUES ('00000000-0000-0000-0000-000000000001', N'HIGEN Default Tenant', 'ENTERPRISE', 1, 100000, 0, '2026-01-01T00:00:00+00:00', SYSDATETIMEOFFSET());
+END
+GO
+
 IF OBJECT_ID('security.SystemUsers', 'U') IS NULL
 BEGIN
     CREATE TABLE security.SystemUsers (
@@ -488,4 +511,57 @@ BEGIN
     INSERT INTO engagement.AutomationRules (Id, StoreId, RuleName, MinRating, MaxRating, ActionType, DelayMinutes, IsEnabled, CreatedAt)
     VALUES ('88888888-8888-8888-8888-888888888888', '22222222-2222-2222-2222-222222222222', N'Tự động phản hồi đánh giá tích cực', 5, 5, 'AUTO_REPLY_IMMEDIATELY', 0, 1, SYSDATETIMEOFFSET());
 END
+GO
+
+-- =============================================================================
+-- P3-SAAS-01: BỔ SUNG CỘT TenantId & INDEX CÔ LẬP DỮ LIỆU TRÊN TOÀN BỘ 5 SCHEMA
+-- =============================================================================
+DECLARE @TenantTables TABLE (SchemaName SYSNAME, TableName SYSNAME);
+INSERT INTO @TenantTables VALUES
+    ('security', 'SystemUsers'),
+    ('security', 'RefreshTokens'),
+    ('coresync', 'StoreConnections'),
+    ('coresync', 'Products'),
+    ('coresync', 'Customers'),
+    ('coresync', 'Reviews'),
+    ('inference', 'ReviewAIAnalysis'),
+    ('inference', 'ReviewAspects'),
+    ('inference', 'ReviewKeywords'),
+    ('inference', 'LabelFeedbacks'),
+    ('engagement', 'ResponseTemplates'),
+    ('engagement', 'AutomationRules'),
+    ('engagement', 'ReviewResponses'),
+    ('engagement', 'Tickets'),
+    ('engagement', 'Notifications'),
+    ('reporting', 'AuditLogs'),
+    ('reporting', 'DailyPlatformSummaries');
+
+DECLARE @sch SYSNAME, @tbl SYSNAME, @sql NVARCHAR(MAX);
+DECLARE cur CURSOR LOCAL FAST_FORWARD FOR SELECT SchemaName, TableName FROM @TenantTables;
+OPEN cur;
+FETCH NEXT FROM cur INTO @sch, @tbl;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    IF OBJECT_ID(@sch + '.' + @tbl, 'U') IS NOT NULL
+    BEGIN
+        IF COL_LENGTH(@sch + '.' + @tbl, 'TenantId') IS NULL
+        BEGIN
+            SET @sql = N'ALTER TABLE ' + QUOTENAME(@sch) + N'.' + QUOTENAME(@tbl)
+                     + N' ADD TenantId UNIQUEIDENTIFIER NOT NULL CONSTRAINT '
+                     + QUOTENAME('DF_' + @sch + '_' + @tbl + '_TenantId')
+                     + N' DEFAULT ''00000000-0000-0000-0000-000000000001'';';
+            EXEC sp_executesql @sql;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_' + @tbl + '_TenantId' AND object_id = OBJECT_ID(@sch + '.' + @tbl))
+        BEGIN
+            SET @sql = N'CREATE INDEX ' + QUOTENAME('IX_' + @tbl + '_TenantId')
+                     + N' ON ' + QUOTENAME(@sch) + N'.' + QUOTENAME(@tbl) + N'(TenantId);';
+            EXEC sp_executesql @sql;
+        END
+    END
+    FETCH NEXT FROM cur INTO @sch, @tbl;
+END
+CLOSE cur;
+DEALLOCATE cur;
 GO

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using HigenAbsa.Modules.Reporting.Application.DTOs;
@@ -19,12 +20,15 @@ public static class ReportingModuleExtensions
             ?? configuration.GetConnectionString("SqlDefault")
             ?? "Server=localhost;Database=HigenAbsaDb;Trusted_Connection=True;TrustServerCertificate=True;";
 
-        services.AddDbContext<ReportingDbContext>(options =>
+        services.AddDbContext<ReportingDbContext>((sp, options) =>
+        {
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", ReportingDbContext.SchemaName);
                 sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
-            }));
+            });
+            options.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
         var smtpOptions = configuration.GetSection(SmtpOptions.SectionName).Get<SmtpOptions>() ?? new SmtpOptions();
         var digestOptions = configuration.GetSection(WeeklyDigestOptions.SectionName).Get<WeeklyDigestOptions>() ?? new WeeklyDigestOptions();

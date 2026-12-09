@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using HigenAbsa.Modules.CoreSync.Application.Contracts;
@@ -18,12 +19,15 @@ public static class CoreSyncModuleExtensions
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? "Server=(localdb)\\mssqllocaldb;Database=HigenAbsaDb;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true;";
 
-        services.AddDbContext<CoreSyncDbContext>(options =>
+        services.AddDbContext<CoreSyncDbContext>((sp, options) =>
+        {
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", CoreSyncDbContext.SchemaName);
                 sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
-            }));
+            });
+            options.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
         var lazadaOptions = configuration.GetSection(LazadaOptions.SectionName).Get<LazadaOptions>()
             ?? new LazadaOptions();

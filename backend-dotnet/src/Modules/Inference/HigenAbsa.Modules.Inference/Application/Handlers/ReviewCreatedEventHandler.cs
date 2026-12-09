@@ -4,6 +4,7 @@ using HigenAbsa.Modules.Inference.Application.Services;
 using HigenAbsa.Modules.Inference.Domain;
 using HigenAbsa.Modules.Inference.Infrastructure;
 using HigenAbsa.SharedKernel.Events;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Inference.Application.Handlers;
 
@@ -14,7 +15,8 @@ namespace HigenAbsa.Modules.Inference.Application.Handlers;
 public sealed class ReviewCreatedEventHandler(
     InferenceDbContext db,
     IInferenceService inferenceService,
-    IInMemoryEventBus eventBus) : IIntegrationEventHandler<ReviewCreatedIntegrationEvent>
+    IInMemoryEventBus eventBus,
+    ITenantQuotaContract? quotaContract = null) : IIntegrationEventHandler<ReviewCreatedIntegrationEvent>
 {
     public async Task HandleAsync(
         ReviewCreatedIntegrationEvent integrationEvent,
@@ -23,6 +25,13 @@ public sealed class ReviewCreatedEventHandler(
         var existing = await db.ReviewAIAnalyses
             .AnyAsync(a => a.ReviewId == integrationEvent.ReviewId, cancellationToken);
         if (existing) return;
+
+        if (quotaContract != null)
+        {
+            var allowed = await quotaContract.TryConsumeMonthlyQuotaAsync(db.CurrentTenantId, 1, cancellationToken);
+            if (!allowed)
+                return;
+        }
 
         var pred = await inferenceService.PredictOneAsync(integrationEvent.ReviewText);
 
