@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   MessageSquare, Search, X, Sparkles, Brain,
   Lightbulb, AlertTriangle, ThumbsUp, ChevronLeft, ChevronRight,
@@ -215,15 +216,25 @@ export default function ReviewFeedPage() {
   const [responseTemplates, setResponseTemplates] = useState([]);
 
   // Stores list for multi-shop filtering
+  const [searchParams] = useSearchParams();
   const [storesList, setStoresList] = useState([]);
-  const [storeId, setStoreId] = useState('');
+  const [storeId, setStoreId] = useState(() => searchParams.get('storeId') || '');
 
   // Filters
   const [rating, setRating] = useState('');
-  const [sentiment, setSentiment] = useState('');
+  const [sentiment, setSentiment] = useState(() => searchParams.get('sentiment') || '');
   const [status, setStatus] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('keyword') || searchParams.get('search') || '');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const kw = searchParams.get('keyword') ?? searchParams.get('search');
+    const sent = searchParams.get('sentiment');
+    const sid = searchParams.get('storeId');
+    if (kw !== null) setSearch(kw);
+    if (sent !== null) setSentiment(sent);
+    if (sid !== null) setStoreId(sid);
+  }, [searchParams]);
 
   // Product filter state
   const [selectedProductName, setSelectedProductName] = useState('');

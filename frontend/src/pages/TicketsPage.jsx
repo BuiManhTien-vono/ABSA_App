@@ -150,8 +150,22 @@ function getConnectedStoreNames() {
   return names;
 }
 
+function formatSlaCountdown(dueAt, isBreached, status) {
+  if (status === 'RESOLVED' || status === 'CLOSED') return null;
+  if (isBreached) return 'VI PHẠM SLA';
+  if (!dueAt) return null;
+  const diffMs = new Date(dueAt).getTime() - Date.now();
+  if (Number.isNaN(diffMs)) return null;
+  if (diffMs <= 0) return 'QUÁ HẠN SLA';
+  const totalMins = Math.floor(diffMs / 60000);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return hrs > 0 ? `SLA còn ${hrs}h ${mins}m` : `SLA còn ${mins}m`;
+}
+
 export default function TicketsPage() {
   const [tickets, setTickets] = useState([]);
+  const [serverStats, setServerStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedTicket, setSelectedTicket] = useState(null);
@@ -165,10 +179,17 @@ export default function TicketsPage() {
   async function loadData() {
     try {
       setLoading(true);
-      const [tRes] = await Promise.all([
+      const [tRes, sRes] = await Promise.all([
         ticketService.getTickets({ pageSize: 100, status: statusFilter }).catch(() => null),
+        ticketService.getStats().catch(() => null),
       ]);
-      const items = tRes?.items || [];
+      if (sRes) setServerStats(sRes);
+      const items = (tRes?.items || []).map((t) => ({
+        ...t,
+        dueAt: t.dueAt ?? t.due_at ?? null,
+        isSlaBreached: Boolean(t.isSlaBreached ?? t.is_sla_breached),
+        escalatedAt: t.escalatedAt ?? t.escalated_at ?? null,
+      }));
       let rawItems = items.length > 0 ? items : DEFAULT_MOCK_TICKETS;
 
       const connectedNames = getConnectedStoreNames();
@@ -222,12 +243,14 @@ export default function TicketsPage() {
   const inProgressCount = tickets.filter(t => t.status === 'IN_PROGRESS').length;
   const resolvedCount = tickets.filter(t => t.status === 'RESOLVED').length;
   const urgentCount = tickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH').length;
+  const slaBreachedCount = serverStats?.sla_breached_count ?? serverStats?.slaBreachedCount ?? tickets.filter(t => t.isSlaBreached).length;
 
   const statCards = [
     { key: 'open', label: 'Ticket Đang Mở', value: openCount, cls: 'ticket-stat-card--open' },
     { key: 'progress', label: 'Đang Xử Lý', value: inProgressCount, cls: 'ticket-stat-card--progress' },
     { key: 'resolved', label: 'Đã Giải Quyết', value: resolvedCount, cls: 'ticket-stat-card--resolved' },
     { key: 'urgent', label: 'Ưu Tiên Gấp', value: urgentCount, cls: 'ticket-stat-card--urgent' },
+    { key: 'sla', label: 'Vi Phạm SLA', value: slaBreachedCount, cls: 'ticket-stat-card--urgent' },
   ];
 
   // Group tickets by status for Kanban
@@ -322,6 +345,14 @@ export default function TicketsPage() {
                       >
                         <div className="kanban-card__priority">
                           <span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span>
+                          {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status) && (
+                            <span
+                              className={`badge ${t.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`}
+                              style={{ fontSize: 10 }}
+                            >
+                              {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status)}
+                            </span>
+                          )}
                           <span style={{ fontSize: 11, color: 'var(--surface-500)', fontWeight: 600 }}>{t.storeName}</span>
                         </div>
                         <div className="kanban-card__comment">
