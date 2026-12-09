@@ -16,6 +16,7 @@ using Serilog;
 using HigenAbsa.Infrastructure;
 using HigenAbsa.Modules.CoreSync;
 using HigenAbsa.Modules.Engagement;
+using HigenAbsa.Modules.Engagement.Endpoints;
 using HigenAbsa.Modules.Inference;
 using HigenAbsa.Modules.Inference.Application.Services;
 using HigenAbsa.Modules.Reporting;
@@ -199,7 +200,26 @@ builder.Services.AddAuthentication(options =>
         ValidateLifetime = true,
         ClockSkew = TimeSpan.Zero
     };
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var accessToken = context.Request.Query["access_token"];
+            var path = context.HttpContext.Request.Path;
+            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+            {
+                context.Token = accessToken;
+            }
+            return Task.CompletedTask;
+        }
+    };
 });
+
+builder.Services.AddSignalR()
+    .AddJsonProtocol(options =>
+    {
+        options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+    });
 
 builder.Services.AddAuthorization();
 builder.Services.AddHsts(options =>
@@ -293,6 +313,7 @@ app.UseAuthorization();
 app.UseOutputCache();
 
 app.MapControllers();
+app.MapHub<NotificationHub>("/hubs/notifications");
 
 // Chuyển hướng trang chủ về Swagger UI (Development) hoặc thông tin hệ thống
 app.MapGet("/", () => app.Environment.IsDevelopment()

@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using HigenAbsa.Modules.Engagement.Application.Handlers;
 using HigenAbsa.Modules.Engagement.Application.Services;
+using HigenAbsa.Modules.Engagement.Endpoints;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Contracts;
 using HigenAbsa.UnitTests.Modules.CoreSync.Fixtures;
@@ -18,7 +20,9 @@ public sealed class EngagementTestContext : IDisposable
     public FakeReviewLookup ReviewLookup { get; }
     public FakeInferenceLookup InferenceLookup { get; }
     public FakeAiReply AiReply { get; }
+    public SpyNotificationHubContext HubContext { get; }
 
+    public NotificationService NotificationService { get; }
     public TicketService TicketService { get; }
     public ResponseService ResponseService { get; }
     public NegativeReviewDetectedEventHandler NegativeReviewHandler { get; }
@@ -36,20 +40,24 @@ public sealed class EngagementTestContext : IDisposable
         ReviewLookup = new FakeReviewLookup();
         InferenceLookup = new FakeInferenceLookup();
         AiReply = new FakeAiReply();
+        HubContext = new SpyNotificationHubContext();
+
+        NotificationService = new NotificationService(DbContext, HubContext);
 
         TicketService = new TicketService(
             DbContext,
             UserLookup,
             StoreLookup,
             ReviewLookup,
-            InferenceLookup);
+            InferenceLookup,
+            NotificationService);
 
         ResponseService = new ResponseService(
             DbContext,
             StoreLookup,
             UserLookup);
 
-        NegativeReviewHandler = new NegativeReviewDetectedEventHandler(DbContext);
+        NegativeReviewHandler = new NegativeReviewDetectedEventHandler(DbContext, NotificationService);
         ReviewCreatedHandler = new ReviewCreatedEventHandler(
             DbContext,
             ReviewLookup,
@@ -186,5 +194,47 @@ public sealed class FakeAiReply : IAiReplyContract
 
         return Task.FromResult<AiReplyContractDto?>(
             new AiReplyContractDto("Dạ HIGEN xin cảm ơn phản hồi của bạn ạ!", false, "contextual_template"));
+    }
+}
+
+public sealed class SpyNotificationHubContext : IHubContext<NotificationHub>
+{
+    public List<(string Group, string Method, object?[] Args)> SentMessages { get; } = [];
+
+    public SpyNotificationHubContext()
+    {
+        Clients = new SpyHubClients(SentMessages);
+    }
+
+    public IHubClients Clients { get; }
+    public IGroupManager Groups { get; } = new NoopGroupManager();
+
+    private sealed class SpyHubClients(List<(string Group, string Method, object?[] Args)> log) : IHubClients
+    {
+        private readonly IClientProxy _noop = new SpyClientProxy("noop", log);
+        public IClientProxy All => _noop;
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => _noop;
+        public IClientProxy Client(string connectionId) => _noop;
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => _noop;
+        public IClientProxy Group(string groupName) => new SpyClientProxy(groupName, log);
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => new SpyClientProxy(groupName, log);
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => _noop;
+        public IClientProxy User(string userId) => new SpyClientProxy($"user:{userId}", log);
+        public IClientProxy Users(IReadOnlyList<string> userIds) => _noop;
+    }
+
+    private sealed class SpyClientProxy(string target, List<(string Group, string Method, object?[] Args)> log) : IClientProxy
+    {
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            log.Add((target, method, args));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class NoopGroupManager : IGroupManager
+    {
+        public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

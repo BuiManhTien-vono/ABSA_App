@@ -111,3 +111,33 @@ public class Ticket : BaseEntity
     public DateTimeOffset? ResolvedAt { get; set; }
 }
 
+[Table("Notifications", Schema = "engagement")]
+public class Notification : BaseEntity
+{
+    public Guid? UserId { get; set; } // null = thông báo chung cho toàn đội
+
+    public Guid? StoreId { get; set; }
+
+    [Required, MaxLength(50)]
+    public string Type { get; set; } = "NEGATIVE_REVIEW"; // NEGATIVE_REVIEW, NEGATIVE_SPIKE, TICKET_CREATED, TICKET_ASSIGNED, SLA_BREACHED
+
+    [Required, MaxLength(20)]
+    public string Severity { get; set; } = "INFO"; // INFO, WARNING, CRITICAL
+
+    [Required, MaxLength(255)]
+    public string Title { get; set; } = "";
+
+    [Required]
+    public string Message { get; set; } = "";
+
+    public Guid? ReferenceId { get; set; }
+
+    [MaxLength(50)]
+    public string? ReferenceType { get; set; }
+
+    public bool IsRead { get; set; } = false;
+
+    public DateTimeOffset? ReadAt { get; set; }
+}
+
+

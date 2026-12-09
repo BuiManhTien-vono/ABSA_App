@@ -1,3 +1,4 @@
+using HigenAbsa.Modules.Engagement.Application.Services;
 using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Events;
@@ -6,7 +7,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HigenAbsa.Modules.Engagement.Application.Handlers;
 
 public sealed class NegativeReviewDetectedEventHandler(
-    EngagementDbContext db) : IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>
+    EngagementDbContext db,
+    INotificationService? notificationService = null) : IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>
 {
     public async Task HandleAsync(
         NegativeReviewDetectedIntegrationEvent integrationEvent,
@@ -32,6 +34,33 @@ public sealed class NegativeReviewDetectedEventHandler(
 
         db.Tickets.Add(ticket);
         await db.SaveChangesAsync(cancellationToken);
+
+        if (notificationService != null)
+        {
+            var severity = integrationEvent.Priority is "URGENT" or "HIGH" ? "WARNING" : "INFO";
+
+            await notificationService.CreateAndDispatchAsync(
+                userId: null,
+                storeId: integrationEvent.StoreId,
+                type: "NEGATIVE_REVIEW",
+                severity: severity,
+                title: integrationEvent.Title,
+                message: $"Phát hiện đánh giá tiêu cực từ {integrationEvent.CustomerName}: {integrationEvent.Description}",
+                referenceId: integrationEvent.ReviewId,
+                referenceType: "REVIEW",
+                ct: cancellationToken);
+
+            await notificationService.CreateAndDispatchAsync(
+                userId: null,
+                storeId: integrationEvent.StoreId,
+                type: "TICKET_CREATED",
+                severity: severity,
+                title: $"Ticket mới [{integrationEvent.Priority}]: {integrationEvent.Title}",
+                message: $"Ticket CSKH vừa được tạo tự động cho khách hàng {integrationEvent.CustomerName}.",
+                referenceId: ticket.Id,
+                referenceType: "TICKET",
+                ct: cancellationToken);
+        }
     }
 }
 

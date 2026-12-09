@@ -12,7 +12,8 @@ public class TicketService(
     IUserLookupContract userLookup,
     IStoreLookupContract storeLookup,
     IReviewLookupContract reviewLookup,
-    IInferenceLookupContract inferenceLookup) : ITicketService
+    IInferenceLookupContract inferenceLookup,
+    INotificationService? notificationService = null) : ITicketService
 {
     public async Task<PagedResult<TicketListDto>> GetTicketsAsync(
         int page, int pageSize, string? status, string? priority, Guid? assignedToUserId)
@@ -134,6 +135,20 @@ public class TicketService(
         ticket.UpdatedAt = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync();
+
+        if (notificationService != null)
+        {
+            await notificationService.CreateAndDispatchAsync(
+                userId: userId,
+                storeId: ticket.StoreId,
+                type: "TICKET_ASSIGNED",
+                severity: ticket.Priority == "URGENT" ? "WARNING" : "INFO",
+                title: $"Bạn được giao Ticket [{ticket.Priority}]",
+                message: $"Ticket \"{ticket.Title}\" đã được phân công cho bạn xử lý.",
+                referenceId: ticket.Id,
+                referenceType: "TICKET");
+        }
+
         return await GetTicketByIdAsync(id);
     }
 

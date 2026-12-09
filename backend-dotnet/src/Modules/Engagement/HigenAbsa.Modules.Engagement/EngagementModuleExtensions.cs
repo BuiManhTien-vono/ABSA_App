@@ -25,6 +25,7 @@ public static class EngagementModuleExtensions
                 sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
             }));
 
+        services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IResponseService, ResponseService>();
         services.AddScoped<ITicketService, TicketService>();
         services.AddHostedService<DelayedReplyDispatchWorker>();

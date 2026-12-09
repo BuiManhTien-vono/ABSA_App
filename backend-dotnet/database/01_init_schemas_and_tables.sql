@@ -330,6 +330,28 @@ BEGIN
 END
 GO
 
+IF OBJECT_ID('engagement.Notifications', 'U') IS NULL
+BEGIN
+    CREATE TABLE engagement.Notifications (
+        Id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        UserId UNIQUEIDENTIFIER NULL,
+        StoreId UNIQUEIDENTIFIER NULL,
+        Type NVARCHAR(50) NOT NULL DEFAULT 'NEGATIVE_REVIEW',
+        Severity NVARCHAR(20) NOT NULL DEFAULT 'INFO',
+        Title NVARCHAR(255) NOT NULL,
+        Message NVARCHAR(MAX) NOT NULL,
+        ReferenceId UNIQUEIDENTIFIER NULL,
+        ReferenceType NVARCHAR(50) NULL,
+        IsRead BIT NOT NULL DEFAULT 0,
+        ReadAt DATETIMEOFFSET NULL,
+        CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+        UpdatedAt DATETIMEOFFSET NULL
+    );
+    CREATE INDEX IX_Notifications_UserId_IsRead_CreatedAt ON engagement.Notifications(UserId, IsRead, CreatedAt);
+    CREATE INDEX IX_Notifications_StoreId_Type_CreatedAt ON engagement.Notifications(StoreId, Type, CreatedAt);
+END
+GO
+
 -- =============================================================================
 -- 5. SCHEMA: reporting
 -- =============================================================================
