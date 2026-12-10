@@ -11,6 +11,8 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
+  const reason = new URLSearchParams(window.location.search).get('reason');
+  const sessionExpired = reason === 'expired' || reason === 'disabled';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -97,6 +99,14 @@ export default function LoginPage() {
                 Quên mật khẩu?
               </button>
             </div>
+
+            {sessionExpired && !error && (
+              <div className="text-sm text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-4 py-2.5 font-medium">
+                {reason === 'disabled'
+                  ? 'Tài khoản đã bị khóa, vui lòng liên hệ quản trị viên.'
+                  : 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'}
+              </div>
+            )}
 
             {/* Error Message */}
             {error && (

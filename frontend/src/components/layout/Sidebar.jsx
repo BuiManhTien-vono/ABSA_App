@@ -27,6 +27,8 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Cài đặt', icon: Settings },
 ];
 
+const ROLE_RESTRICTED_ITEMS = { '/connect': ['ADMIN', 'STORE_MANAGER'] };
+
 const ROLE_LABELS = {
   ADMIN: 'Quản trị viên',
   STORE_MANAGER: 'Quản lý cửa hàng',
@@ -79,7 +81,10 @@ export default function Sidebar() {
 
       <nav className="sidebar-nav" aria-label="Điều hướng chính">
         <span className="sidebar-menu-label">Menu</span>
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => {
+          const allowed = ROLE_RESTRICTED_ITEMS[item.to];
+          return !allowed || allowed.includes(user?.role);
+        }).map((item) => {
           const Icon = item.icon;
           return (
             <NavLink

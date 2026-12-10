@@ -89,6 +89,7 @@ class ApiClient {
 
   async request(path, options = {}, isRetry = false) {
     const isFormData = options.body instanceof FormData;
+    const { _retried, ...fetchOptions } = options;
     const headers = { ...options.headers };
 
     if (!isFormData && !headers['Content-Type']) {
@@ -126,7 +127,7 @@ class ApiClient {
       }
 
       this.clearSession();
-      window.location.href = '/login';
+      window.location.href = '/login?reason=expired';
       throw new Error('Phiên đăng nhập hết hạn.');
     }
 
