@@ -67,3 +67,4 @@ public sealed class TenantSaveChangesInterceptor(ITenantProvider tenantProvider)
         }
     }
 }
+

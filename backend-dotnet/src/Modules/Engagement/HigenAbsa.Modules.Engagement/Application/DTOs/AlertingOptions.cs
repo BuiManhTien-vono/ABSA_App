@@ -12,3 +12,4 @@ public class AlertingOptions
     public string? WebhookUrl { get; set; }
     public int SlaScanIntervalSeconds { get; set; } = 60;
 }
+

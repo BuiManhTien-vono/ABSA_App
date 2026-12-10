@@ -480,3 +480,4 @@ public sealed class BiReportExportService(
         int BreachedCount,
         List<string> AiRecommendations);
 }
+

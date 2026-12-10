@@ -202,3 +202,4 @@ public class BiExportAndDigestTests
         Assert.Contains(email.Attachments, a => a.FileName.EndsWith(".pdf"));
     }
 }
+

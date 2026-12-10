@@ -21,3 +21,4 @@ public sealed class MessagingOptions
     public int LockTimeoutSeconds { get; set; } = 30;
     public int WorkerConcurrency { get; set; } = 4;
 }
+

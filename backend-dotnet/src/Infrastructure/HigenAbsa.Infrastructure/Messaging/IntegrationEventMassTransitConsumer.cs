@@ -21,3 +21,4 @@ public sealed class IntegrationEventMassTransitConsumer<TEvent>(
             context.CancellationToken);
     }
 }
+

@@ -94,3 +94,4 @@ public sealed class NegativeSpikeDetector(
             ct: ct);
     }
 }
+

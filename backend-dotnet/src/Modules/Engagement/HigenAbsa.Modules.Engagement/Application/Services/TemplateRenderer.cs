@@ -78,3 +78,4 @@ public static partial class TemplateRenderer
         return trimmed[..safeLen].TrimEnd() + "...";
     }
 }
+

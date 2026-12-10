@@ -18,3 +18,4 @@ public sealed class OutboxMessage
     public string? LockedBy { get; set; }
     public DateTimeOffset? LockedUntilUtc { get; set; }
 }
+

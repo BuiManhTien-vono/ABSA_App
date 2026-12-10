@@ -35,3 +35,4 @@ public sealed class AiReplyContractService(
         return new AiReplyContractDto(safeReply, usedLlm, insight.Source);
     }
 }
+

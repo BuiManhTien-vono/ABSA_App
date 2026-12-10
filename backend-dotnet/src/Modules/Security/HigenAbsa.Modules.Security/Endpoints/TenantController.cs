@@ -89,3 +89,4 @@ public class TenantController(SecurityDbContext db) : ControllerBase
         CreatedAt = t.CreatedAt
     };
 }
+

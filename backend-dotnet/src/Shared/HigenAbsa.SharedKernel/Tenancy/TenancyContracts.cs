@@ -61,3 +61,4 @@ public interface ITenantQuotaContract
 {
     Task<bool> TryConsumeMonthlyQuotaAsync(Guid tenantId, int count = 1, CancellationToken cancellationToken = default);
 }
+

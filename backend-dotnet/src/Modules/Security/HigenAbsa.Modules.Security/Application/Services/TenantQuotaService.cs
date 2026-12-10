@@ -44,3 +44,4 @@ public sealed class TenantQuotaService(SecurityDbContext db) : ITenantQuotaContr
         return true;
     }
 }
+

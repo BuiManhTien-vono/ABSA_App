@@ -22,3 +22,4 @@ public class WeeklyDigestOptions
     public int Minute { get; set; } = 0;
     public List<string> RecipientEmails { get; set; } = [];
 }
+

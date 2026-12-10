@@ -73,3 +73,4 @@ public sealed class SmtpEmailSender(
         logger.LogInformation("Sent email '{Subject}' to {Count} recipient(s).", subject, recipients.Count);
     }
 }
+

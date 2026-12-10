@@ -24,3 +24,4 @@ public class NotificationPageDto
     public int PageSize { get; set; }
     public int UnreadCount { get; set; }
 }
+

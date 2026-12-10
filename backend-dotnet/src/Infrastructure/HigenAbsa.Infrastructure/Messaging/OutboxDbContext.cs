@@ -25,3 +25,4 @@ public sealed class OutboxDbContext(DbContextOptions<OutboxDbContext> options) :
         });
     }
 }
+

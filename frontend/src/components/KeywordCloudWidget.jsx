@@ -121,3 +121,4 @@ export default function KeywordCloudWidget({ storeId = '' }) {
     </section>
   );
 }
+

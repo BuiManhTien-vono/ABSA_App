@@ -25,3 +25,4 @@ public interface INotificationService
     Task<NotificationDto?> MarkAsReadAsync(Guid id, Guid userId, CancellationToken ct = default);
     Task<int> MarkAllAsReadAsync(Guid userId, CancellationToken ct = default);
 }
+

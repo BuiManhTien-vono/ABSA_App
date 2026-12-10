@@ -78,3 +78,4 @@ public sealed class LocalEventDispatcher(
             throw new AggregateException(failures);
     }
 }
+
