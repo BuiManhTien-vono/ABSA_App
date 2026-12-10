@@ -38,14 +38,6 @@ function RequireAuth() {
   return <Outlet />;
 }
 
-function RequireRole({ allowedRoles, children }) {
-  const { user } = useAuth();
-  if (!user || !allowedRoles.includes(user.role)) {
-    return <Navigate to="/overview" replace />;
-  }
-  return children;
-}
-
 function FallbackRoute() {
   const token = localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
   const user = localStorage.getItem('absa_user') || sessionStorage.getItem('absa_user');
