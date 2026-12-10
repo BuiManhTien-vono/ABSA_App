@@ -12,6 +12,7 @@
     "test:ram:ui": "vitest --ui"
   },
   "dependencies": {
+    "@microsoft/signalr": "^11.0.0",
     "@tailwindcss/vite": "^4.3.3",
     "lucide-react": "^1.33.0",
     "react": "^19.2.8",

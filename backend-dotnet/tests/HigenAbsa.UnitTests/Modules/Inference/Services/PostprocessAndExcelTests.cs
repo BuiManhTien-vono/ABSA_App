@@ -129,7 +129,7 @@ public class PostprocessAndExcelTests
         // 2. Act (Thực thi): Xử lý sự kiện đánh giá mới
         await context.ReviewCreatedHandler.HandleAsync(evt);
 
-        // 3. Assert (Kiểm chứng): Lưu ReviewAIAnalysis + ReviewAspects vào DB và phát sự kiện NegativeReviewDetected (Priority = HIGH)
+        // 3. Assert (Kiểm chứng): Lưu ReviewAIAnalysis + ReviewAspects vào DB và phát sự kiện NegativeReviewDetected (Priority = URGENT cho đánh giá 1 sao theo P2-ENG-03)
         var savedAnalysis = await context.DbContext.ReviewAIAnalyses.FirstOrDefaultAsync(a => a.ReviewId == reviewId);
         Assert.NotNull(savedAnalysis);
         Assert.Equal("NEG", savedAnalysis.OverallSentiment);
@@ -139,7 +139,7 @@ public class PostprocessAndExcelTests
 
         var negEvent = Assert.Single(context.EventBus.PublishedEvents.OfType<NegativeReviewDetectedIntegrationEvent>());
         Assert.Equal(reviewId, negEvent.ReviewId);
-        Assert.Equal("HIGH", negEvent.Priority);
+        Assert.Equal("URGENT", negEvent.Priority);
     }
 
     [Fact]
@@ -350,5 +350,64 @@ public class PostprocessAndExcelTests
         Assert.NotNull(ctrlAuth ?? Attribute.GetCustomAttribute(predictMethod!, typeof(AuthorizeAttribute)));
         Assert.NotNull(ctrlAuth ?? Attribute.GetCustomAttribute(uploadMethod!, typeof(AuthorizeAttribute)));
         Assert.IsType<BadRequestObjectResult>(batchResult);
+    }
+
+    [Fact]
+    public async Task KeywordExtractor_AndBackfill_ExtractsWeightedKeywordsWithoutStopWordsWithinLatencyBudget()
+    {
+        // [P2-INF-01] Kiểm chứng lọc stop-word tiếng Việt, ưu tiên NEG Weight cao hơn, tối đa 8 từ khóa/review, độ trễ < 5ms & backfill idempotent
+        var aspects = new List<AspectSentimentEntry>
+        {
+            new() { Micro = "Packaging_Condition", Sentiment = "NEG", AspectScore = 0.95f, Evidence = "móp hộp thì quá tệ" },
+            new() { Micro = "Stitching_Workmanship", Sentiment = "NEG", AspectScore = 0.90f, Evidence = "bung chỉ rất nhiều mà" },
+            new() { Micro = "Delivery_Speed", Sentiment = "POS", AspectScore = 0.85f, Evidence = "giao hàng nhanh của shop" },
+        };
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        List<ExtractedKeyword> extracted = [];
+        for (int i = 0; i < 200; i++)
+        {
+            extracted = KeywordExtractor.ExtractFromPrediction(aspects);
+        }
+        sw.Stop();
+        double avgMs = sw.Elapsed.TotalMilliseconds / 200.0;
+        Assert.True(avgMs < 5.0, $"Expected < 5ms/review, got {avgMs:F3}ms");
+
+        Assert.InRange(extracted.Count, 1, 8);
+        Assert.Contains(extracted, k => k.Keyword == "móp hộp" && k.Weight > 1.0f);
+        Assert.Contains(extracted, k => k.Keyword == "bung chỉ" && k.Weight > 1.0f);
+        Assert.DoesNotContain(extracted, k => k.Keyword is "thì" or "là" or "mà" or "của" or "rất" or "quá");
+
+        // Kiểm chứng ReviewCreatedEventHandler lưu ReviewKeywords + KeywordBackfillService bù dữ liệu cũ
+        using var context = new InferenceTestContext();
+        var revNew = Guid.NewGuid();
+        await context.ReviewCreatedHandler.HandleAsync(new ReviewCreatedIntegrationEvent(
+            revNew, Guid.NewGuid(), 1, "móp hộp giao chậm", DateTimeOffset.UtcNow));
+
+        var savedKeywords = await context.DbContext.ReviewKeywords.Where(k => k.ReviewId == revNew).ToListAsync();
+        Assert.NotEmpty(savedKeywords);
+        Assert.All(savedKeywords, k => Assert.True(k.Weight > 0));
+
+        // Tạo 1 ReviewAspect cũ chưa có ReviewKeywords và chạy backfill 2 lần (idempotent)
+        var legacyRev = Guid.NewGuid();
+        context.DbContext.ReviewAspects.Add(new ReviewAspect
+        {
+            ReviewId = legacyRev,
+            MacroCategory = "PRODUCT",
+            MicroAspect = "Battery_Life",
+            Sentiment = "NEG",
+            AspectScore = 0.92f,
+            EvidenceText = "hết pin nhanh"
+        });
+        await context.DbContext.SaveChangesAsync();
+
+        var backfill = new HigenAbsa.Modules.Inference.Application.Services.KeywordBackfillService(context.DbContext);
+        var firstRun = await backfill.BackfillMissingKeywordsAsync();
+        var secondRun = await backfill.BackfillMissingKeywordsAsync();
+
+        Assert.Equal(1, firstRun.ReviewsProcessed);
+        Assert.True(firstRun.KeywordsInserted >= 1);
+        Assert.Equal(0, secondRun.ReviewsProcessed);
+        Assert.Contains(context.DbContext.ReviewKeywords, k => k.ReviewId == legacyRev && k.Keyword == "hết pin nhanh");
     }
 }

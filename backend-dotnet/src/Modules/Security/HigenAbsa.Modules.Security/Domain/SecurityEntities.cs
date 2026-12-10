@@ -4,6 +4,28 @@ using HigenAbsa.SharedKernel.Domain;
 
 namespace HigenAbsa.Modules.Security.Domain;
 
+[Table("Tenants", Schema = "security")]
+public class Tenant
+{
+    [Key]
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = "";
+
+    [Required, MaxLength(50)]
+    public string PlanTier { get; set; } = "PRO"; // FREE, PRO, ENTERPRISE
+
+    public bool IsActive { get; set; } = true;
+
+    public int QuotaPerMonth { get; set; } = 10000;
+    public int UsedQuotaThisMonth { get; set; } = 0;
+    public DateTimeOffset QuotaPeriodStart { get; set; } = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? UpdatedAt { get; set; }
+}
+
 [Table("SystemUsers", Schema = "security")]
 public class SystemUser : BaseEntity
 {

@@ -19,6 +19,7 @@ public interface IResponseService
 
     // Review Responses
     Task<ReviewResponseItemDto> SendManualResponseAsync(Guid reviewId, SendResponseRequest request, Guid userId);
+    Task<ReviewResponseItemDto?> ApproveDraftResponseAsync(Guid responseId, Guid userId);
     Task<List<ReviewResponseItemDto>> GetResponseHistoryAsync(Guid reviewId);
 }
 

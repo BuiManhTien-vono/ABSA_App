@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -22,12 +23,15 @@ public static class InferenceModuleExtensions
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? "Server=(localdb)\\mssqllocaldb;Database=HigenAbsaDb;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true;";
 
-        services.AddDbContext<InferenceDbContext>(options =>
+        services.AddDbContext<InferenceDbContext>((sp, options) =>
+        {
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", InferenceDbContext.SchemaName);
                 sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
-            }));
+            });
+            options.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
         var absaOptions = configuration.GetSection(AbsaOptions.SectionName).Get<AbsaOptions>()
             ?? new AbsaOptions();
@@ -63,9 +67,16 @@ public static class InferenceModuleExtensions
         services.AddHostedService<PredictionPersistenceWorker>();
         services.AddScoped<IExcelAnalysisService, ExcelAnalysisService>();
         services.AddScoped<ILabelFeedbackService, LabelFeedbackService>();
+        services.AddScoped<IKeywordBackfillService, KeywordBackfillService>();
 
         services.AddScoped<IInferenceLookupContract, InferenceLookupService>();
-        services.AddScoped<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
+        services.AddScoped<IAiReplyContract, AiReplyContractService>();
+
+        var disableLocalInferenceConsumer = configuration.GetValue<bool>("Messaging:DisableLocalInferenceConsumer");
+        if (!disableLocalInferenceConsumer)
+        {
+            services.AddScoped<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
+        }
 
         return services;
     }

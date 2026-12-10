@@ -217,6 +217,16 @@ public class ExcelAnalysisService(
                     });
                 }
 
+                foreach (var kw in KeywordExtractor.ExtractFromPrediction(pred.AspectSentiments))
+                {
+                    db.ReviewKeywords.Add(new ReviewKeyword
+                    {
+                        ReviewId = reviewId,
+                        Keyword = kw.Keyword,
+                        Weight = kw.Weight
+                    });
+                }
+
                 // Queue events to publish AFTER SaveChangesAsync so ReviewCreatedEventHandler sees existing analysis
                 pendingReviewEvents.Add(new ReviewCreatedIntegrationEvent(
                     reviewId, virtualStoreId, item.Rating, item.CommentText, DateTimeOffset.UtcNow));

@@ -23,6 +23,8 @@ import {
   Pause,
   Play,
   FileSpreadsheet,
+  Download,
+  FileText,
   Sparkles,
   Search,
   Filter,
@@ -31,9 +33,11 @@ import {
 } from 'lucide-react';
 import dashboardService from '../services/dashboardService';
 import storeService from '../services/storeService';
+import reportService from '../services/reportService';
 import ExcelUploadModal from '../components/ExcelUploadModal';
 import AspectMatrix from '../components/AspectMatrix';
 import AiInsightCard from '../components/AiInsightCard';
+import KeywordCloudWidget from '../components/KeywordCloudWidget';
 import { getAspectLabel } from '../utils/aspectMapper';
 import './OverviewPage.css';
 
@@ -253,6 +257,26 @@ export default function OverviewPage() {
             <FileSpreadsheet size={16} />
             Phân tích File Excel Đánh giá
           </button>
+
+          <button
+            className="overview-hero-excel-btn"
+            type="button"
+            style={{ background: '#0f766e', borderColor: '#0d9488' }}
+            onClick={() => reportService.downloadExport('xlsx', { storeId: selectedStoreId || undefined }).catch((err) => alert(err.message))}
+          >
+            <Download size={15} />
+            Xuất Excel BI
+          </button>
+
+          <button
+            className="overview-hero-excel-btn"
+            type="button"
+            style={{ background: '#b91c1c', borderColor: '#dc2626' }}
+            onClick={() => reportService.downloadExport('pdf', { storeId: selectedStoreId || undefined }).catch((err) => alert(err.message))}
+          >
+            <FileText size={15} />
+            Xuất PDF
+          </button>
         </div>
       </div>
 
@@ -353,6 +377,9 @@ export default function OverviewPage() {
 
       {/* Hero Feature 2: AI Friction Diagnosis & Recommendation Card */}
       <AiInsightCard spikes={spikes} />
+
+      {/* P2-RPT-01: Word Cloud / Top Keywords Analytics */}
+      <KeywordCloudWidget storeId={selectedStoreId} />
 
       {/* Charts Grid */}
       <section className="overview-chart-grid" aria-label="Biểu đồ phản hồi">

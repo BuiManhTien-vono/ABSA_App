@@ -1,3 +1,5 @@
+using HigenAbsa.SharedKernel.Tenancy;
+
 namespace HigenAbsa.SharedKernel.Events;
 
 /// <summary>
@@ -8,6 +10,7 @@ public interface IIntegrationEvent
 {
     Guid EventId { get; }
     DateTimeOffset OccurredOnUtc { get; }
+    Guid TenantId => TenantConstants.DefaultTenantId;
 }
 
 /// <summary>

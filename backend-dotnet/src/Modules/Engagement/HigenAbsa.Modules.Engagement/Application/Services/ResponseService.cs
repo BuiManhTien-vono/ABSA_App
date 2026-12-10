@@ -12,6 +12,21 @@ public class ResponseService(
     IStoreLookupContract storeLookup,
     IUserLookupContract userLookup) : IResponseService
 {
+    private static readonly HashSet<string> ValidActionTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AUTO_REPLY_IMMEDIATELY",
+        "AUTO_REPLY_DELAYED",
+        "DRAFT_FOR_REVIEW",
+        "CREATE_TICKET_ONLY"
+    };
+
+    private static string NormalizeActionType(string? actionType)
+    {
+        var normalized = (actionType ?? "").Trim().ToUpperInvariant();
+        if (!ValidActionTypes.Contains(normalized))
+            throw new ArgumentException($"Invalid ActionType '{actionType}'. Allowed: AUTO_REPLY_IMMEDIATELY, AUTO_REPLY_DELAYED, DRAFT_FOR_REVIEW, CREATE_TICKET_ONLY.");
+        return normalized;
+    }
     // -----------------------------------------------------------------------
     // Templates
     // -----------------------------------------------------------------------
@@ -31,22 +46,18 @@ public class ResponseService(
             .Take(pageSize)
             .ToListAsync();
 
+        var storeIds = templates.Where(t => t.StoreId.HasValue).Select(t => t.StoreId!.Value).Distinct().ToList();
+        var creatorIds = templates.Where(t => t.CreatedByUserId.HasValue).Select(t => t.CreatedByUserId!.Value).Distinct().ToList();
+        var storesById = await storeLookup.GetByIdsAsync(storeIds);
+        var usersById = await userLookup.GetByIdsAsync(creatorIds);
+
         var items = new List<ResponseTemplateDto>(templates.Count);
         foreach (var t in templates)
         {
-            string? storeName = null;
-            if (t.StoreId.HasValue)
-            {
-                var s = await storeLookup.GetByIdAsync(t.StoreId.Value);
-                storeName = s?.StoreName;
-            }
-
-            string? createdByName = null;
-            if (t.CreatedByUserId.HasValue)
-            {
-                var u = await userLookup.GetByIdAsync(t.CreatedByUserId.Value);
-                createdByName = u?.FullName;
-            }
+            string? storeName = t.StoreId.HasValue && storesById.TryGetValue(t.StoreId.Value, out var s)
+                ? s.StoreName : null;
+            string? createdByName = t.CreatedByUserId.HasValue && usersById.TryGetValue(t.CreatedByUserId.Value, out var u)
+                ? u.FullName : null;
 
             items.Add(new ResponseTemplateDto
             {
@@ -190,15 +201,14 @@ public class ResponseService(
             .Where(t => templateIds.Contains(t.Id))
             .ToDictionaryAsync(t => t.Id, t => t.Title);
 
+        var ruleStoreIds = rules.Where(r => r.StoreId.HasValue).Select(r => r.StoreId!.Value).Distinct().ToList();
+        var storesById = await storeLookup.GetByIdsAsync(ruleStoreIds);
+
         var items = new List<AutomationRuleDto>(rules.Count);
         foreach (var r in rules)
         {
-            string storeName = "";
-            if (r.StoreId.HasValue)
-            {
-                var s = await storeLookup.GetByIdAsync(r.StoreId.Value);
-                storeName = s?.StoreName ?? "";
-            }
+            string storeName = r.StoreId.HasValue && storesById.TryGetValue(r.StoreId.Value, out var s)
+                ? s.StoreName : "";
 
             string? templateTitle = null;
             if (r.SelectedTemplateId.HasValue && templateTitles.TryGetValue(r.SelectedTemplateId.Value, out var title))
@@ -220,6 +230,7 @@ public class ResponseService(
                 SelectedTemplateId = r.SelectedTemplateId,
                 SelectedTemplateTitle = templateTitle,
                 UseAiGenerative = r.UseAiGenerative,
+                AutoCreateTicket = r.AutoCreateTicket,
                 IsEnabled = r.IsEnabled
             });
         }
@@ -235,6 +246,8 @@ public class ResponseService(
         if (request.MinRating > request.MaxRating)
             throw new ArgumentException("MinRating cannot be greater than MaxRating.");
 
+        var normalizedAction = NormalizeActionType(request.ActionType);
+
         var rule = new AutomationRule
         {
             Id = Guid.NewGuid(),
@@ -243,10 +256,11 @@ public class ResponseService(
             MinRating = request.MinRating,
             MaxRating = request.MaxRating,
             ApplySentimentsJson = request.ApplySentimentsJson,
-            ActionType = request.ActionType,
+            ActionType = normalizedAction,
             DelayMinutes = request.DelayMinutes,
             SelectedTemplateId = request.SelectedTemplateId,
             UseAiGenerative = request.UseAiGenerative,
+            AutoCreateTicket = request.AutoCreateTicket,
             IsEnabled = true,
             CreatedAt = DateTimeOffset.UtcNow
         };
@@ -274,6 +288,7 @@ public class ResponseService(
             DelayMinutes = rule.DelayMinutes,
             SelectedTemplateId = rule.SelectedTemplateId,
             UseAiGenerative = rule.UseAiGenerative,
+            AutoCreateTicket = rule.AutoCreateTicket,
             IsEnabled = rule.IsEnabled
         };
     }
@@ -286,11 +301,21 @@ public class ResponseService(
         if (!string.IsNullOrWhiteSpace(request.RuleName)) rule.RuleName = request.RuleName.Trim();
         if (request.MinRating.HasValue) rule.MinRating = request.MinRating.Value;
         if (request.MaxRating.HasValue) rule.MaxRating = request.MaxRating.Value;
+        if (request.MinRating.HasValue || request.MaxRating.HasValue)
+        {
+            if (rule.MinRating < 1 || rule.MinRating > 5 || rule.MaxRating < 1 || rule.MaxRating > 5 || rule.MinRating > rule.MaxRating)
+                throw new ArgumentException("Invalid rating bounds.");
+        }
         if (request.ApplySentimentsJson != null) rule.ApplySentimentsJson = request.ApplySentimentsJson;
-        if (!string.IsNullOrWhiteSpace(request.ActionType)) rule.ActionType = request.ActionType;
-        if (request.DelayMinutes.HasValue) rule.DelayMinutes = request.DelayMinutes.Value;
+        if (!string.IsNullOrWhiteSpace(request.ActionType)) rule.ActionType = NormalizeActionType(request.ActionType);
+        if (request.DelayMinutes.HasValue)
+        {
+            if (request.DelayMinutes.Value < 0) throw new ArgumentException("DelayMinutes cannot be negative.");
+            rule.DelayMinutes = request.DelayMinutes.Value;
+        }
         if (request.SelectedTemplateId.HasValue) rule.SelectedTemplateId = request.SelectedTemplateId.Value;
         if (request.UseAiGenerative.HasValue) rule.UseAiGenerative = request.UseAiGenerative.Value;
+        if (request.AutoCreateTicket.HasValue) rule.AutoCreateTicket = request.AutoCreateTicket.Value;
         if (request.IsEnabled.HasValue) rule.IsEnabled = request.IsEnabled.Value;
         rule.UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -324,6 +349,7 @@ public class ResponseService(
             SelectedTemplateId = rule.SelectedTemplateId,
             SelectedTemplateTitle = templateTitle,
             UseAiGenerative = rule.UseAiGenerative,
+            AutoCreateTicket = rule.AutoCreateTicket,
             IsEnabled = rule.IsEnabled
         };
     }
@@ -357,6 +383,7 @@ public class ResponseService(
             DelayMinutes = rule.DelayMinutes,
             SelectedTemplateId = rule.SelectedTemplateId,
             UseAiGenerative = rule.UseAiGenerative,
+            AutoCreateTicket = rule.AutoCreateTicket,
             IsEnabled = rule.IsEnabled
         };
     }
@@ -400,6 +427,33 @@ public class ResponseService(
         };
     }
 
+    public async Task<ReviewResponseItemDto?> ApproveDraftResponseAsync(Guid responseId, Guid userId)
+    {
+        var response = await db.ReviewResponses.FindAsync(responseId);
+        if (response == null) return null;
+
+        if (!string.Equals(response.Status, "DRAFT", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Only DRAFT responses can be approved.");
+
+        response.Status = "SENT";
+        response.RespondedByUserId = userId;
+        response.SentAt = DateTimeOffset.UtcNow;
+        response.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        var user = await userLookup.GetByIdAsync(userId);
+        return new ReviewResponseItemDto
+        {
+            Id = response.Id,
+            ReviewId = response.ReviewId,
+            ResponseText = response.ResponseText,
+            ResponseType = response.ResponseType,
+            Status = response.Status,
+            RespondedByName = user?.FullName,
+            RespondedAt = response.SentAt
+        };
+    }
+
     public async Task<List<ReviewResponseItemDto>> GetResponseHistoryAsync(Guid reviewId)
     {
         var responses = await db.ReviewResponses
@@ -409,12 +463,8 @@ public class ResponseService(
             .ToListAsync();
 
         var userIds = responses.Where(r => r.RespondedByUserId.HasValue).Select(r => r.RespondedByUserId!.Value).Distinct().ToList();
-        var userDict = new Dictionary<Guid, string>();
-        foreach (var uid in userIds)
-        {
-            var u = await userLookup.GetByIdAsync(uid);
-            if (u != null) userDict[uid] = u.FullName;
-        }
+        var usersById = await userLookup.GetByIdsAsync(userIds);
+        var userDict = usersById.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.FullName);
 
         return responses.Select(r => new ReviewResponseItemDto
         {

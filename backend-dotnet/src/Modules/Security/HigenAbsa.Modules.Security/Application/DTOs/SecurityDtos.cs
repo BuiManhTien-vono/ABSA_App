@@ -29,8 +29,7 @@ public class LoginRequest
 
 public class RefreshTokenRequest
 {
-    [Required]
-    public string RefreshToken { get; set; } = "";
+    public string? RefreshToken { get; set; }
 }
 
 public class AuthResponse
@@ -45,6 +44,7 @@ public class AuthResponse
 public class UserProfileDto
 {
     public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
     public string Email { get; set; } = "";
     public string FullName { get; set; } = "";
     public string? PhoneNumber { get; set; }
@@ -56,6 +56,7 @@ public class UserProfileDto
 public class UserListDto
 {
     public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
     public string Email { get; set; } = "";
     public string FullName { get; set; } = "";
     public string? PhoneNumber { get; set; }
@@ -77,9 +78,11 @@ public class CreateUserRequest
 
     public string? PhoneNumber { get; set; }
 
-    [Required, RegularExpression("^(ADMIN|STORE_MANAGER|CSKH_STAFF)$",
-        ErrorMessage = "Role must be ADMIN, STORE_MANAGER, or CSKH_STAFF")]
+    [Required, RegularExpression("^(SUPER_ADMIN|ADMIN|STORE_MANAGER|CSKH_STAFF)$",
+        ErrorMessage = "Role must be SUPER_ADMIN, ADMIN, STORE_MANAGER, or CSKH_STAFF")]
     public string Role { get; set; } = "STORE_MANAGER";
+
+    public Guid? TenantId { get; set; }
 }
 
 public class UpdateUserRequest
@@ -89,8 +92,8 @@ public class UpdateUserRequest
 
     public string? PhoneNumber { get; set; }
 
-    [RegularExpression("^(ADMIN|STORE_MANAGER|CSKH_STAFF)$",
-        ErrorMessage = "Role must be ADMIN, STORE_MANAGER, or CSKH_STAFF")]
+    [RegularExpression("^(SUPER_ADMIN|ADMIN|STORE_MANAGER|CSKH_STAFF)$",
+        ErrorMessage = "Role must be SUPER_ADMIN, ADMIN, STORE_MANAGER, or CSKH_STAFF")]
     public string? Role { get; set; }
 
     public bool? IsActive { get; set; }
@@ -103,5 +106,42 @@ public class ChangePasswordRequest
 
     [Required, MinLength(6, ErrorMessage = "New password must be at least 6 characters long")]
     public string NewPassword { get; set; } = "";
+}
+
+public class TenantDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string PlanTier { get; set; } = "PRO";
+    public bool IsActive { get; set; }
+    public int QuotaPerMonth { get; set; }
+    public int UsedQuotaThisMonth { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class CreateTenantRequest
+{
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = "";
+
+    [MaxLength(50)]
+    public string PlanTier { get; set; } = "PRO";
+
+    [Range(1, 100_000_000)]
+    public int QuotaPerMonth { get; set; } = 10000;
+}
+
+public class UpdateTenantRequest
+{
+    [MaxLength(200)]
+    public string? Name { get; set; }
+
+    [MaxLength(50)]
+    public string? PlanTier { get; set; }
+
+    public bool? IsActive { get; set; }
+
+    [Range(1, 100_000_000)]
+    public int? QuotaPerMonth { get; set; }
 }
 

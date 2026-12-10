@@ -46,6 +46,7 @@ target/
 .gradle/
 
 # IDEs and OS
+.vs
 .vscode/
 .idea/
 .DS_Store

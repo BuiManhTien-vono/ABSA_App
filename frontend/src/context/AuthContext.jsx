@@ -3,11 +3,21 @@ import { useEffect, useState } from 'react';
 import apiClient from '../services/apiClient';
 import { AuthContext } from './auth';
 
+function loadStoredUser() {
+  for (const storage of [localStorage, sessionStorage]) {
+    const saved = storage.getItem('absa_user');
+    if (!saved) continue;
+    try {
+      return JSON.parse(saved);
+    } catch {
+      storage.removeItem('absa_user');
+    }
+  }
+  return null;
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('absa_user');
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [user, setUser] = useState(loadStoredUser);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(() => !localStorage.getItem('absa_token'));
 
@@ -45,29 +55,41 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('absa:auth-updated', sync);
   }, []);
 
-  // Lưu thông tin auth vào state + localStorage
-  const saveAuth = (data) => {
-    // Backend trả về snake_case: access_token, refresh_token, user
-    localStorage.setItem('absa_token', data.access_token);
-    localStorage.setItem('absa_refresh_token', data.refresh_token);
-    localStorage.setItem('absa_user', JSON.stringify(data.user));
+  // Lưu thông tin auth vào state + storage (Production chỉ dùng HttpOnly Cookie cho refresh_token)
+  const saveAuth = (data, rememberMe = true) => {
+    const targetStorage = rememberMe ? localStorage : sessionStorage;
+    const otherStorage = rememberMe ? sessionStorage : localStorage;
+
+    otherStorage.removeItem('absa_token');
+    otherStorage.removeItem('absa_refresh_token');
+    otherStorage.removeItem('absa_user');
+
+    targetStorage.setItem('absa_token', data.access_token);
+    if (!import.meta.env.PROD && data.refresh_token) {
+      targetStorage.setItem('absa_refresh_token', data.refresh_token);
+    } else {
+      targetStorage.removeItem('absa_refresh_token');
+    }
+    targetStorage.setItem('absa_user', JSON.stringify(data.user));
     setUser(data.user);
   };
 
   const clearAuth = () => {
-    localStorage.removeItem('absa_token');
-    localStorage.removeItem('absa_refresh_token');
-    localStorage.removeItem('absa_user');
+    for (const storage of [localStorage, sessionStorage]) {
+      storage.removeItem('absa_token');
+      storage.removeItem('absa_refresh_token');
+      storage.removeItem('absa_user');
+    }
     setUser(null);
     setReady(true);
   };
 
   // POST /api/v1/auth/login
-  const login = async (email, password) => {
+  const login = async (email, password, rememberMe = true) => {
     setLoading(true);
     try {
       const data = await apiClient.post('/api/v1/auth/login', { email, password });
-      saveAuth(data);
+      saveAuth(data, rememberMe);
       return data;
     } finally {
       setLoading(false);
@@ -94,10 +116,10 @@ export function AuthProvider({ children }) {
 
   // POST /api/v1/auth/logout
   const logout = async () => {
-    const refreshToken = localStorage.getItem('absa_refresh_token');
-    if (refreshToken) {
-      apiClient.post('/api/v1/auth/logout', { refresh_token: refreshToken }).catch(() => {});
-    }
+    const refreshToken =
+      localStorage.getItem('absa_refresh_token') ||
+      sessionStorage.getItem('absa_refresh_token');
+    apiClient.post('/api/v1/auth/logout', refreshToken ? { refresh_token: refreshToken } : {}).catch(() => {});
     clearAuth();
   };
 

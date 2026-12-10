@@ -306,6 +306,112 @@ public class DashboardService(
             .ToListAsync();
     }
 
+    public Task<List<KeywordAnalyticsDto>> GetKeywordAnalyticsAsync(
+        Guid? storeId = null,
+        string? platformCode = null,
+        DateTime? from = null,
+        DateTime? to = null,
+        string? sentiment = null,
+        int top = 30)
+    {
+        var clampedTop = Math.Clamp(top, 1, 100);
+        var normPlatform = string.IsNullOrWhiteSpace(platformCode) ? null : platformCode.Trim().ToUpperInvariant();
+        var normSentiment = string.IsNullOrWhiteSpace(sentiment) || sentiment.Equals("ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : sentiment.Trim().ToUpperInvariant();
+
+        var cacheKey = $"dashboard:keywords:{storeId}:{normPlatform}:{from:O}:{to:O}:{normSentiment}:{clampedTop}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeKeywordAnalyticsAsync(
+            storeId, normPlatform, from, to, normSentiment, clampedTop));
+    }
+
+    private async Task<List<KeywordAnalyticsDto>> ComputeKeywordAnalyticsAsync(
+        Guid? storeId,
+        string? platformCode,
+        DateTime? from,
+        DateTime? to,
+        string? sentiment,
+        int top)
+    {
+        var query = from k in db.ReadKeywords.AsNoTracking()
+                    join r in db.ReadReviews.AsNoTracking() on k.ReviewId equals r.Id
+                    join a in db.ReadAnalyses.AsNoTracking() on k.ReviewId equals a.ReviewId
+                    select new
+                    {
+                        k.Keyword,
+                        k.Weight,
+                        r.StoreId,
+                        r.ReviewCreatedAt,
+                        a.OverallSentiment
+                    };
+
+        if (storeId.HasValue)
+            query = query.Where(x => x.StoreId == storeId.Value);
+
+        if (from.HasValue)
+        {
+            var fromOffset = new DateTimeOffset(DateTime.SpecifyKind(from.Value, DateTimeKind.Utc));
+            query = query.Where(x => x.ReviewCreatedAt >= fromOffset);
+        }
+
+        if (to.HasValue)
+        {
+            var toOffset = new DateTimeOffset(DateTime.SpecifyKind(to.Value, DateTimeKind.Utc));
+            query = query.Where(x => x.ReviewCreatedAt <= toOffset);
+        }
+
+        if (!string.IsNullOrEmpty(platformCode))
+        {
+            var matchingStoreIds = await (
+                from s in db.ReadStores.AsNoTracking()
+                join p in db.ReadPlatforms.AsNoTracking() on s.PlatformId equals p.Id
+                where p.Code.ToUpper() == platformCode
+                select s.Id).ToListAsync();
+
+            query = query.Where(x => matchingStoreIds.Contains(x.StoreId));
+        }
+
+        if (!string.IsNullOrEmpty(sentiment))
+        {
+            if (sentiment == "NEG")
+                query = query.Where(x => x.OverallSentiment == "NEG" || x.OverallSentiment == "MIXED");
+            else
+                query = query.Where(x => x.OverallSentiment == sentiment);
+        }
+
+        var aggregated = await query
+            .GroupBy(x => x.Keyword)
+            .Select(g => new
+            {
+                Keyword = g.Key,
+                OccurrenceCount = g.Count(),
+                AvgWeight = g.Average(x => (double)x.Weight),
+                NegCount = g.Count(x => x.OverallSentiment == "NEG" || x.OverallSentiment == "MIXED"),
+                PosCount = g.Count(x => x.OverallSentiment == "POS"),
+                NeuCount = g.Count(x => x.OverallSentiment == "NEU")
+            })
+            .OrderByDescending(x => x.OccurrenceCount)
+            .ThenByDescending(x => x.AvgWeight)
+            .Take(top)
+            .ToListAsync();
+
+        return aggregated.Select(x =>
+        {
+            string dominant = x.NegCount >= x.PosCount && x.NegCount >= x.NeuCount ? "NEG"
+                : x.PosCount >= x.NeuCount ? "POS"
+                : "NEU";
+
+            return new KeywordAnalyticsDto
+            {
+                Keyword = x.Keyword,
+                OccurrenceCount = x.OccurrenceCount,
+                AvgWeight = Math.Round(x.AvgWeight, 3),
+                NegativeRatio = x.OccurrenceCount > 0 ? Math.Round((double)x.NegCount / x.OccurrenceCount, 3) : 0,
+                DominantSentiment = dominant
+            };
+        }).ToList();
+    }
+
     private async Task<T> GetOrCreateCachedAsync<T>(string key, Func<Task<T>> factory)
     {
         if (cache == null)

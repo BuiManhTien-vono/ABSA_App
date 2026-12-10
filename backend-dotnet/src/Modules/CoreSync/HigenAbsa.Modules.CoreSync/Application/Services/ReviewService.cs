@@ -61,10 +61,11 @@ public class ReviewService(CoreSyncDbContext db, IInferenceLookupContract infere
         if (!string.IsNullOrWhiteSpace(sentiment))
         {
             var allReviews = await query.OrderByDescending(r => r.ReviewCreatedAt).ToListAsync();
+            var allAnalyses = await inferenceLookup.GetAnalysesByReviewIdsAsync(allReviews.Select(r => r.Id));
             var filteredItems = new List<ReviewListDto>();
             foreach (var r in allReviews)
             {
-                var analysis = await inferenceLookup.GetAnalysisByReviewIdAsync(r.Id);
+                allAnalyses.TryGetValue(r.Id, out var analysis);
                 if (analysis?.OverallSentiment == sentiment.ToUpper())
                 {
                     filteredItems.Add(new ReviewListDto
@@ -95,10 +96,11 @@ public class ReviewService(CoreSyncDbContext db, IInferenceLookupContract infere
             .Take(pageSize)
             .ToListAsync();
 
+        var analysesById = await inferenceLookup.GetAnalysesByReviewIdsAsync(reviews.Select(r => r.Id));
         var dtoList = new List<ReviewListDto>();
         foreach (var r in reviews)
         {
-            var analysis = await inferenceLookup.GetAnalysisByReviewIdAsync(r.Id);
+            analysesById.TryGetValue(r.Id, out var analysis);
             dtoList.Add(new ReviewListDto
             {
                 Id = r.Id,

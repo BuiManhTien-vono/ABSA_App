@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using HigenAbsa.Modules.Engagement.Application.DTOs;
 using HigenAbsa.Modules.Engagement.Application.Handlers;
 using HigenAbsa.Modules.Engagement.Application.Services;
 using HigenAbsa.Modules.Engagement.Infrastructure;
@@ -18,22 +20,40 @@ public static class EngagementModuleExtensions
             ?? configuration.GetConnectionString("SqlDefault")
             ?? "Server=localhost;Database=HigenAbsaDb;Trusted_Connection=True;TrustServerCertificate=True;";
 
-        services.AddDbContext<EngagementDbContext>(options =>
+        services.AddDbContext<EngagementDbContext>((sp, options) =>
+        {
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory", EngagementDbContext.SchemaName);
                 sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(5), null);
-            }));
+            });
+            options.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
+        var alertingOptions = configuration.GetSection(AlertingOptions.SectionName).Get<AlertingOptions>()
+            ?? new AlertingOptions();
+        services.AddSingleton(alertingOptions);
+
+        services.AddHttpClient<IExternalAlertClient, ExternalAlertWebhookClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(5);
+        }).AddStandardResilienceHandler();
+
+        services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<INegativeSpikeDetector, NegativeSpikeDetector>();
         services.AddScoped<IResponseService, ResponseService>();
         services.AddScoped<ITicketService, TicketService>();
+        services.AddHostedService<DelayedReplyDispatchWorker>();
+        services.AddHostedService<TicketSlaEscalationWorker>();
 
         services.AddScoped<NegativeReviewDetectedEventHandler>();
         services.AddScoped<ReviewCreatedEventHandler>();
+        services.AddScoped<EngagementReviewAnalyzedEventHandler>();
 
         // Register Integration Event Handlers with the in-memory bus
         services.AddTransient<IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>, NegativeReviewDetectedEventHandler>();
         services.AddTransient<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
+        services.AddTransient<IIntegrationEventHandler<ReviewAnalyzedIntegrationEvent>, EngagementReviewAnalyzedEventHandler>();
 
         services.AddControllers()
             .AddApplicationPart(typeof(EngagementModuleExtensions).Assembly);

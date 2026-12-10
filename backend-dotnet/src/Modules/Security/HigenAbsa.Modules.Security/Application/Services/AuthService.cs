@@ -10,6 +10,7 @@ using HigenAbsa.Modules.Security.Domain;
 using HigenAbsa.Modules.Security.Infrastructure;
 using HigenAbsa.SharedKernel.Common;
 using HigenAbsa.SharedKernel.Events;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Security.Application.Services;
 
@@ -43,13 +44,15 @@ public class AuthService : IAuthService
     private readonly IConfiguration _config;
     private readonly IDistributedCache _cache;
     private readonly int _refreshTokenExpirationDays;
+    private readonly ITenantProvider? _tenantProvider;
 
     public AuthService(
         SecurityDbContext dbContext,
         IJwtTokenService jwtTokenService,
         IInMemoryEventBus eventBus,
         IConfiguration config,
-        IDistributedCache? cache = null)
+        IDistributedCache? cache = null,
+        ITenantProvider? tenantProvider = null)
     {
         _dbContext = dbContext;
         _jwtTokenService = jwtTokenService;
@@ -57,6 +60,7 @@ public class AuthService : IAuthService
         _config = config;
         _cache = cache ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
         _refreshTokenExpirationDays = int.TryParse(_config["Jwt:RefreshTokenExpirationDays"], out var d) ? d : 7;
+        _tenantProvider = tenantProvider;
     }
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, string ipAddress)
@@ -69,15 +73,18 @@ public class AuthService : IAuthService
 
         string normalizedEmail = (request.Email ?? "").Trim().ToLower();
         var existingUser = await _dbContext.SystemUsers
+            .IgnoreQueryFilters()
             .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
         if (existingUser != null)
             throw new InvalidOperationException("Email address is already registered.");
 
         string passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
+        var targetTenantId = _tenantProvider?.CurrentTenantId ?? TenantConstants.DefaultTenantId;
 
         var user = new SystemUser
         {
             Id = Guid.NewGuid(),
+            TenantId = targetTenantId,
             Email = normalizedEmail,
             PasswordHash = passwordHash,
             FullName = request.FullName.Trim(),
@@ -95,6 +102,7 @@ public class AuthService : IAuthService
         var refreshToken = new RefreshToken
         {
             UserId = user.Id,
+            TenantId = user.TenantId,
             Token = refreshTokenString,
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(_refreshTokenExpirationDays),
             CreatedByIp = ipAddress
@@ -128,6 +136,7 @@ public class AuthService : IAuthService
         }
 
         var user = await _dbContext.SystemUsers
+            .IgnoreQueryFilters()
             .FirstOrDefaultAsync(u => u.Email.ToLower() == emailKey);
 
         if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
@@ -152,6 +161,7 @@ public class AuthService : IAuthService
         var refreshToken = new RefreshToken
         {
             UserId = user.Id,
+            TenantId = user.TenantId,
             Token = refreshTokenString,
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(_refreshTokenExpirationDays),
             CreatedByIp = ipAddress
@@ -176,6 +186,7 @@ public class AuthService : IAuthService
     public async Task<AuthResponse> RefreshTokenAsync(string refreshToken, string ipAddress)
     {
         var existingToken = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
             .Include(r => r.User)
             .FirstOrDefaultAsync(r => r.Token == refreshToken);
 
@@ -185,6 +196,7 @@ public class AuthService : IAuthService
             {
                 // Breach / Token Replay detection: revoke all active descendant refresh tokens of user
                 var activeTokens = await _dbContext.RefreshTokens
+                    .IgnoreQueryFilters()
                     .Where(r => r.UserId == existingToken.UserId && !r.IsRevoked)
                     .ToListAsync();
                 foreach (var token in activeTokens)
@@ -212,6 +224,7 @@ public class AuthService : IAuthService
         var newRefreshToken = new RefreshToken
         {
             UserId = user.Id,
+            TenantId = user.TenantId,
             Token = newRefreshTokenString,
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(_refreshTokenExpirationDays),
             CreatedByIp = ipAddress
@@ -235,6 +248,7 @@ public class AuthService : IAuthService
     public async Task<bool> LogoutAsync(string refreshToken, string ipAddress)
     {
         var existingToken = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
             .FirstOrDefaultAsync(r => r.Token == refreshToken);
 
         if (existingToken == null) return false;
@@ -277,6 +291,7 @@ public class AuthService : IAuthService
             .Select(u => new UserListDto
             {
                 Id = u.Id,
+                TenantId = u.TenantId,
                 Email = u.Email,
                 FullName = u.FullName,
                 PhoneNumber = u.PhoneNumber,
@@ -297,17 +312,22 @@ public class AuthService : IAuthService
 
     public async Task<UserProfileDto> CreateUserAsync(CreateUserRequest request)
     {
-        var allowedRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ADMIN", "CSKH_STAFF", "STORE_MANAGER" };
+        var allowedRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "SUPER_ADMIN", "ADMIN", "CSKH_STAFF", "STORE_MANAGER" };
         if (string.IsNullOrWhiteSpace(request.Role) || !allowedRoles.Contains(request.Role.Trim()))
-            throw new ArgumentException($"Invalid role '{request.Role}'. Allowed roles: ADMIN, CSKH_STAFF, STORE_MANAGER.");
+            throw new ArgumentException($"Invalid role '{request.Role}'. Allowed roles: SUPER_ADMIN, ADMIN, CSKH_STAFF, STORE_MANAGER.");
 
         var normalizedEmail = (request.Email ?? "").Trim().ToLower();
-        var exists = await _dbContext.SystemUsers.AnyAsync(u => u.Email.ToLower() == normalizedEmail);
+        var exists = await _dbContext.SystemUsers.IgnoreQueryFilters().AnyAsync(u => u.Email.ToLower() == normalizedEmail);
         if (exists) throw new InvalidOperationException("Email address is already in use.");
+
+        var tenantId = (_tenantProvider?.IsSuperAdmin == true && request.TenantId.HasValue)
+            ? request.TenantId.Value
+            : (_tenantProvider?.CurrentTenantId ?? TenantConstants.DefaultTenantId);
 
         var user = new SystemUser
         {
             Id = Guid.NewGuid(),
+            TenantId = tenantId,
             Email = normalizedEmail,
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
             FullName = request.FullName.Trim(),
@@ -396,6 +416,7 @@ public class AuthService : IAuthService
     private static UserProfileDto MapToProfile(SystemUser user) => new()
     {
         Id = user.Id,
+        TenantId = user.TenantId,
         Email = user.Email,
         FullName = user.FullName,
         PhoneNumber = user.PhoneNumber,

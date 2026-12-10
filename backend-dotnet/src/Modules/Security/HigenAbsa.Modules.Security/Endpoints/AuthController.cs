@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using HigenAbsa.Modules.Security.Application.DTOs;
 using HigenAbsa.Modules.Security.Application.Services;
@@ -11,8 +12,14 @@ namespace HigenAbsa.Modules.Security.Endpoints;
 
 [ApiController]
 [Route("api/v1/auth")]
-public class AuthController(IAuthService authService, ILogger<AuthController> logger) : ControllerBase
+public class AuthController(
+    IAuthService authService,
+    ILogger<AuthController> logger,
+    IHostEnvironment? environment = null) : ControllerBase
 {
+    public const string RefreshTokenCookieName = "absa_refresh_token";
+    public const string RefreshTokenCookiePath = "/api/v1/auth/refresh-token";
+
     [HttpPost("register")]
     [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
@@ -23,8 +30,9 @@ public class AuthController(IAuthService authService, ILogger<AuthController> lo
         {
             string ipAddress = GetClientIpAddress();
             var result = await authService.RegisterAsync(request, ipAddress);
+            AppendRefreshTokenCookie(result.RefreshToken);
             logger.LogInformation("User registered successfully: {Email}", request.Email);
-            return Ok(result);
+            return Ok(SanitizeForEnvironment(result));
         }
         catch (ArgumentException ex)
         {
@@ -51,8 +59,9 @@ public class AuthController(IAuthService authService, ILogger<AuthController> lo
         {
             string ipAddress = GetClientIpAddress();
             var result = await authService.LoginAsync(request, ipAddress);
+            AppendRefreshTokenCookie(result.RefreshToken);
             logger.LogInformation("User logged in: {Email}", request.Email);
-            return Ok(result);
+            return Ok(SanitizeForEnvironment(result));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -69,13 +78,21 @@ public class AuthController(IAuthService authService, ILogger<AuthController> lo
     [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest request)
+    public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest? request = null)
     {
         try
         {
+            var token = Request.Cookies.TryGetValue(RefreshTokenCookieName, out var cookieToken) && !string.IsNullOrWhiteSpace(cookieToken)
+                ? cookieToken
+                : request?.RefreshToken;
+
+            if (string.IsNullOrWhiteSpace(token))
+                return Unauthorized(new { detail = "Refresh token is missing." });
+
             string ipAddress = GetClientIpAddress();
-            var result = await authService.RefreshTokenAsync(request.RefreshToken, ipAddress);
-            return Ok(result);
+            var result = await authService.RefreshTokenAsync(token, ipAddress);
+            AppendRefreshTokenCookie(result.RefreshToken);
+            return Ok(SanitizeForEnvironment(result));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -91,10 +108,19 @@ public class AuthController(IAuthService authService, ILogger<AuthController> lo
     [Authorize]
     [HttpPost("logout")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IActionResult> Logout([FromBody] RefreshTokenRequest request)
+    public async Task<IActionResult> Logout([FromBody] RefreshTokenRequest? request = null)
     {
         string ipAddress = GetClientIpAddress();
-        await authService.LogoutAsync(request.RefreshToken, ipAddress);
+        var token = Request.Cookies.TryGetValue(RefreshTokenCookieName, out var cookieToken) && !string.IsNullOrWhiteSpace(cookieToken)
+            ? cookieToken
+            : request?.RefreshToken;
+
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            await authService.LogoutAsync(token, ipAddress);
+        }
+
+        Response.Cookies.Delete(RefreshTokenCookieName, BuildRefreshCookieOptions());
         return Ok(new { message = "Logged out successfully." });
     }
 
@@ -141,6 +167,40 @@ public class AuthController(IAuthService authService, ILogger<AuthController> lo
         }
     }
 
+    private CookieOptions BuildRefreshCookieOptions(DateTimeOffset? expires = null) => new()
+    {
+        HttpOnly = true,
+        Secure = (environment?.IsProduction() == true) || Request.IsHttps,
+        SameSite = SameSiteMode.Strict,
+        Path = RefreshTokenCookiePath,
+        Expires = expires
+    };
+
+    private void AppendRefreshTokenCookie(string refreshToken)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken)) return;
+        Response.Cookies.Append(
+            RefreshTokenCookieName,
+            refreshToken,
+            BuildRefreshCookieOptions(DateTimeOffset.UtcNow.AddDays(7)));
+    }
+
+    private AuthResponse SanitizeForEnvironment(AuthResponse response)
+    {
+        if (environment?.IsProduction() != true)
+            return response;
+
+        // P2-OPS-01: Trên Production không trả refresh_token thô trong JSON body để chặn đánh cắp qua XSS
+        return new AuthResponse
+        {
+            AccessToken = response.AccessToken,
+            RefreshToken = "",
+            TokenType = response.TokenType,
+            ExpiresInSeconds = response.ExpiresInSeconds,
+            User = response.User
+        };
+    }
+
     private string GetClientIpAddress()
     {
         if (Request.Headers.TryGetValue("X-Forwarded-For", out var forwardedFor))
@@ -149,4 +209,3 @@ public class AuthController(IAuthService authService, ILogger<AuthController> lo
         return HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
     }
 }
-

@@ -1,5 +1,5 @@
 // src/services/apiClient.js
-// Wrapper fetch với auto-inject Bearer Token và xử lý lỗi 401
+// Wrapper fetch với auto-inject Bearer Token, Single-flight Auto Refresh & HttpOnly Cookie support
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5058';
 
@@ -21,44 +21,73 @@ class ApiClient {
     this.refreshPromise = null;
   }
 
-  // Single-flight: concurrent 401s share one refresh call, so the rotated
-  // refresh token is never reused (which would revoke the whole session).
-  refreshAccessToken() {
-    if (!this.refreshPromise) {
-      this.refreshPromise = (async () => {
-        const rt = localStorage.getItem('absa_refresh_token');
-        if (!rt) throw new Error('Không có refresh token.');
-        const res = await fetch(`${this.baseUrl}/api/v1/auth/refresh-token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: rt }),
-        });
-        if (!res.ok) throw new Error('Làm mới phiên thất bại.');
-        const data = await res.json();
-        localStorage.setItem('absa_token', data.access_token);
-        localStorage.setItem('absa_refresh_token', data.refresh_token);
-        if (data.user) localStorage.setItem('absa_user', JSON.stringify(data.user));
-        window.dispatchEvent(new Event('absa:auth-updated'));
-      })().finally(() => {
-        this.refreshPromise = null;
-      });
+  getToken() {
+    return localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+  }
+
+  getActiveStorage() {
+    if (localStorage.getItem('absa_token')) return localStorage;
+    if (sessionStorage.getItem('absa_token')) return sessionStorage;
+    return localStorage;
+  }
+
+  clearSession() {
+    for (const storage of [localStorage, sessionStorage]) {
+      storage.removeItem('absa_token');
+      storage.removeItem('absa_refresh_token');
+      storage.removeItem('absa_user');
     }
+  }
+
+  async tryRefreshAccessToken() {
+    if (this.refreshPromise) {
+      return this.refreshPromise;
+    }
+
+    this.refreshPromise = (async () => {
+      try {
+        const devRefreshToken = !import.meta.env.PROD
+          ? (localStorage.getItem('absa_refresh_token') || sessionStorage.getItem('absa_refresh_token'))
+          : null;
+
+        const resp = await fetch(`${this.baseUrl}/api/v1/auth/refresh-token`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(devRefreshToken ? { refresh_token: devRefreshToken } : {}),
+        });
+
+        if (!resp.ok) {
+          return false;
+        }
+
+        const data = await resp.json();
+        if (!data?.access_token) {
+          return false;
+        }
+
+        const storage = this.getActiveStorage();
+        storage.setItem('absa_token', data.access_token);
+        if (!import.meta.env.PROD && data.refresh_token) {
+          storage.setItem('absa_refresh_token', data.refresh_token);
+        } else {
+          storage.removeItem('absa_refresh_token');
+        }
+        if (data.user) {
+          storage.setItem('absa_user', JSON.stringify(data.user));
+        }
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+
     return this.refreshPromise;
   }
 
-  handleSessionExpired() {
-    localStorage.removeItem('absa_token');
-    localStorage.removeItem('absa_refresh_token');
-    localStorage.removeItem('absa_user');
-    window.location.href = '/login?reason=expired';
-    return new Error('Phiên đăng nhập hết hạn.');
-  }
-
-  getToken() {
-    return localStorage.getItem('absa_token');
-  }
-
-  async request(path, options = {}) {
+  async request(path, options = {}, isRetry = false) {
     const isFormData = options.body instanceof FormData;
     const { _retried, ...fetchOptions } = options;
     const headers = { ...options.headers };
@@ -78,23 +107,28 @@ class ApiClient {
     }
 
     const response = await fetch(`${this.baseUrl}${path}`, {
-      ...fetchOptions,
+      ...options,
+      credentials: 'include',
       headers,
       body,
     });
 
-    // A 401 from a protected request means the saved session expired. Login
-    // itself can legitimately return 401 for wrong credentials and must stay
-    // on the form so its error can be displayed instead of forcing a reload.
-    const noRefresh = ['/api/v1/auth/login', '/api/v1/auth/refresh-token', '/api/v1/auth/logout'];
-    if (response.status === 401 && token && !noRefresh.includes(path)) {
-      if (_retried) throw this.handleSessionExpired();
-      try {
-        await this.refreshAccessToken();
-      } catch {
-        throw this.handleSessionExpired();
+    const isAuthPublicEndpoint =
+      path === '/api/v1/auth/login' ||
+      path === '/api/v1/auth/register' ||
+      path === '/api/v1/auth/refresh-token';
+
+    if (response.status === 401 && token && !isAuthPublicEndpoint) {
+      if (!isRetry) {
+        const refreshed = await this.tryRefreshAccessToken();
+        if (refreshed) {
+          return this.request(path, options, true);
+        }
       }
-      return this.request(path, { ...options, _retried: true });
+
+      this.clearSession();
+      window.location.href = '/login?reason=expired';
+      throw new Error('Phiên đăng nhập hết hạn.');
     }
 
     if (!response.ok) {

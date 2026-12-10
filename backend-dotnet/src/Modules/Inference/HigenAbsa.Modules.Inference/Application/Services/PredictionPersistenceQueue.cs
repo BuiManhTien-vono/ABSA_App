@@ -110,6 +110,16 @@ public sealed class PredictionPersistenceWorker(
                     });
                 }
 
+                foreach (var kw in KeywordExtractor.ExtractFromPrediction(prediction.AspectSentiments))
+                {
+                    db.ReviewKeywords.Add(new ReviewKeyword
+                    {
+                        ReviewId = reviewId,
+                        Keyword = kw.Keyword,
+                        Weight = kw.Weight
+                    });
+                }
+
                 await db.SaveChangesAsync(ct);
                 return;
             }

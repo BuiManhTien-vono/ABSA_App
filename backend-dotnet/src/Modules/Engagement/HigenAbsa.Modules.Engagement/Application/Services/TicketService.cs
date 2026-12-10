@@ -12,7 +12,8 @@ public class TicketService(
     IUserLookupContract userLookup,
     IStoreLookupContract storeLookup,
     IReviewLookupContract reviewLookup,
-    IInferenceLookupContract inferenceLookup) : ITicketService
+    IInferenceLookupContract inferenceLookup,
+    INotificationService? notificationService = null) : ITicketService
 {
     public async Task<PagedResult<TicketListDto>> GetTicketsAsync(
         int page, int pageSize, string? status, string? priority, Guid? assignedToUserId)
@@ -39,16 +40,23 @@ public class TicketService(
             .Take(pageSize)
             .ToListAsync();
 
+        var reviewIds = tickets.Select(t => t.ReviewId).Distinct().ToList();
+        var assigneeIds = tickets
+            .Where(t => t.AssignedToUserId.HasValue)
+            .Select(t => t.AssignedToUserId!.Value)
+            .Distinct()
+            .ToList();
+
+        var reviewsById = await reviewLookup.GetByIdsAsync(reviewIds);
+        var usersById = await userLookup.GetByIdsAsync(assigneeIds);
+
         var items = new List<TicketListDto>(tickets.Count);
         foreach (var t in tickets)
         {
-            var review = await reviewLookup.GetByIdAsync(t.ReviewId);
-            string? assignedToName = null;
-            if (t.AssignedToUserId.HasValue)
-            {
-                var u = await userLookup.GetByIdAsync(t.AssignedToUserId.Value);
-                assignedToName = u?.FullName;
-            }
+            reviewsById.TryGetValue(t.ReviewId, out var review);
+            string? assignedToName = t.AssignedToUserId.HasValue && usersById.TryGetValue(t.AssignedToUserId.Value, out var u)
+                ? u.FullName
+                : null;
 
             items.Add(new TicketListDto
             {
@@ -61,7 +69,10 @@ public class TicketService(
                 Priority = t.Priority,
                 Status = t.Status,
                 CreatedAt = t.CreatedAt,
-                ResolvedAt = t.ResolvedAt
+                ResolvedAt = t.ResolvedAt,
+                DueAt = t.DueAt,
+                IsSlaBreached = t.IsSlaBreached,
+                EscalatedAt = t.EscalatedAt
             });
         }
 
@@ -99,13 +110,16 @@ public class TicketService(
             Status = ticket.Status,
             CreatedAt = ticket.CreatedAt,
             ResolvedAt = ticket.ResolvedAt,
+            DueAt = ticket.DueAt,
+            IsSlaBreached = ticket.IsSlaBreached,
+            EscalatedAt = ticket.EscalatedAt,
             CustomerId = ticket.CustomerId,
             AssignedToUserId = ticket.AssignedToUserId,
             ResolutionNotes = ticket.ResolutionNote,
             OverallSentiment = inference?.OverallSentiment,
             CustomerInsight = inference?.RootCause,
             SuggestedSellerResponse = inference?.SuggestedResponse,
-            ProductName = null,
+            ProductName = review?.ProductName,
             StoreName = storeName
         };
     }
@@ -127,6 +141,20 @@ public class TicketService(
         ticket.UpdatedAt = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync();
+
+        if (notificationService != null)
+        {
+            await notificationService.CreateAndDispatchAsync(
+                userId: userId,
+                storeId: ticket.StoreId,
+                type: "TICKET_ASSIGNED",
+                severity: ticket.Priority == "URGENT" ? "WARNING" : "INFO",
+                title: $"Bạn được giao Ticket [{ticket.Priority}]",
+                message: $"Ticket \"{ticket.Title}\" đã được phân công cho bạn xử lý.",
+                referenceId: ticket.Id,
+                referenceType: "TICKET");
+        }
+
         return await GetTicketByIdAsync(id);
     }
 
@@ -175,6 +203,7 @@ public class TicketService(
 
         var urgentCount = await db.Tickets.CountAsync(t => t.Priority == "URGENT" && t.Status != "RESOLVED" && t.Status != "CLOSED");
         var highCount = await db.Tickets.CountAsync(t => t.Priority == "HIGH" && t.Status != "RESOLVED" && t.Status != "CLOSED");
+        var slaBreachedCount = await db.Tickets.CountAsync(t => t.IsSlaBreached);
 
         var byAssigneeGroup = await db.Tickets
             .GroupBy(t => t.AssignedToUserId)
@@ -187,14 +216,20 @@ public class TicketService(
             })
             .ToListAsync();
 
+        var assigneeIds = byAssigneeGroup
+            .Where(g => g.UserId.HasValue)
+            .Select(g => g.UserId!.Value)
+            .Distinct()
+            .ToList();
+        var usersById = await userLookup.GetByIdsAsync(assigneeIds);
+
         var byAssignee = new List<TicketAssigneeStats>();
         foreach (var g in byAssigneeGroup)
         {
             string userName = "Chưa phân công";
-            if (g.UserId.HasValue)
+            if (g.UserId.HasValue && usersById.TryGetValue(g.UserId.Value, out var u))
             {
-                var u = await userLookup.GetByIdAsync(g.UserId.Value);
-                if (u != null) userName = u.FullName;
+                userName = u.FullName;
             }
 
             byAssignee.Add(new TicketAssigneeStats
@@ -216,7 +251,50 @@ public class TicketService(
             TotalCount = openCount + inProgressCount + resolvedCount + closedCount,
             UrgentCount = urgentCount,
             HighCount = highCount,
+            SlaBreachedCount = slaBreachedCount,
             ByAssignee = byAssignee
         };
+    }
+
+    public async Task<int> EscalateOverdueTicketsAsync(DateTimeOffset nowUtc, CancellationToken ct = default)
+    {
+        var overdueTickets = await db.Tickets
+            .Where(t => (t.Status == "OPEN" || t.Status == "IN_PROGRESS")
+                && !t.IsSlaBreached
+                && t.DueAt != null
+                && t.DueAt < nowUtc)
+            .ToListAsync(ct);
+
+        if (overdueTickets.Count == 0)
+            return 0;
+
+        foreach (var ticket in overdueTickets)
+        {
+            ticket.IsSlaBreached = true;
+            ticket.EscalatedAt = nowUtc;
+            ticket.Priority = TicketSlaPolicy.EscalatePriority(ticket.Priority);
+            ticket.UpdatedAt = nowUtc;
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        if (notificationService != null)
+        {
+            foreach (var ticket in overdueTickets)
+            {
+                await notificationService.CreateAndDispatchAsync(
+                    userId: ticket.AssignedToUserId,
+                    storeId: ticket.StoreId,
+                    type: "SLA_BREACHED",
+                    severity: "CRITICAL",
+                    title: $"Vi phạm SLA Ticket [{ticket.Priority}]: {ticket.Title}",
+                    message: $"Ticket quá hạn xử lý ({ticket.DueAt:HH:mm dd/MM}) và đã tự động leo thang lên mức {ticket.Priority}.",
+                    referenceId: ticket.Id,
+                    referenceType: "TICKET",
+                    ct: ct);
+            }
+        }
+
+        return overdueTickets.Count;
     }
 }

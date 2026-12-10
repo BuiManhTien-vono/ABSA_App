@@ -27,7 +27,7 @@ import RequireRole from './components/RequireRole';
 
 function RequireAuth() {
   const { user, ready } = useAuth();
-  const token = localStorage.getItem('absa_token');
+  const token = localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
 
   if (!user && !token) {
     return <Navigate to="/login" replace />;
@@ -38,9 +38,17 @@ function RequireAuth() {
   return <Outlet />;
 }
 
+function RequireRole({ allowedRoles, children }) {
+  const { user } = useAuth();
+  if (!user || !allowedRoles.includes(user.role)) {
+    return <Navigate to="/overview" replace />;
+  }
+  return children;
+}
+
 function FallbackRoute() {
-  const token = localStorage.getItem('absa_token');
-  const user = localStorage.getItem('absa_user');
+  const token = localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+  const user = localStorage.getItem('absa_user') || sessionStorage.getItem('absa_user');
   if (token || user) {
     return <Navigate to="/overview" replace />;
   }
@@ -74,7 +82,7 @@ export default function App() {
               <Route path="/connect/shopee/:shopId/products" element={<ShopeeCategoryProductsPage />} />
               <Route path="/templates" element={<TemplatesPage />} />
               <Route path="/tickets" element={<TicketsPage />} />
-              <Route element={<RequireRole allowedRoles={['ADMIN']} />}>
+              <Route element={<RequireRole allowedRoles={['ADMIN', 'SUPER_ADMIN']} />}>
                 <Route path="/users" element={<UsersPage />} />
               </Route>
               <Route path="/settings" element={<SettingsPage />} />

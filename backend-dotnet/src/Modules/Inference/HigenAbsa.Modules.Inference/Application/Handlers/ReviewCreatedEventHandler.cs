@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Application.Services;
 using HigenAbsa.Modules.Inference.Domain;
 using HigenAbsa.Modules.Inference.Infrastructure;
 using HigenAbsa.SharedKernel.Events;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Inference.Application.Handlers;
 
@@ -14,73 +16,118 @@ namespace HigenAbsa.Modules.Inference.Application.Handlers;
 public sealed class ReviewCreatedEventHandler(
     InferenceDbContext db,
     IInferenceService inferenceService,
-    IInMemoryEventBus eventBus) : IIntegrationEventHandler<ReviewCreatedIntegrationEvent>
+    IInMemoryEventBus eventBus,
+    ITenantQuotaContract? quotaContract = null) : IIntegrationEventHandler<ReviewCreatedIntegrationEvent>
 {
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> ReviewGates = new();
+
     public async Task HandleAsync(
         ReviewCreatedIntegrationEvent integrationEvent,
         CancellationToken cancellationToken = default)
     {
-        var existing = await db.ReviewAIAnalyses
-            .AnyAsync(a => a.ReviewId == integrationEvent.ReviewId, cancellationToken);
-        if (existing) return;
-
-        var pred = await inferenceService.PredictOneAsync(integrationEvent.ReviewText);
-
-        var aiAnalysis = new ReviewAIAnalysis
+        var gate = ReviewGates.GetOrAdd(integrationEvent.ReviewId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
         {
-            ReviewId = integrationEvent.ReviewId,
-            OverallSentiment = pred.OverallSentiment.Label,
-            SentimentScore = pred.OverallSentiment.Score,
-            IsSpam = pred.Spam,
-            IsIntentQa = pred.IntentQa,
-            CustomerInsight = pred.Insight?.CustomerInsight,
-            RootCause = pred.Insight?.RootCause,
-            BusinessRecommendation = pred.Insight?.BusinessRecommendation,
-            SuggestedSellerResponse = pred.Insight?.SuggestedSellerResponse,
-            ModelVersion = "ViSoBERT-ABSA-v8",
-            ProcessedAt = DateTimeOffset.UtcNow
-        };
-        db.ReviewAIAnalyses.Add(aiAnalysis);
+            var existing = await db.ReviewAIAnalyses
+                .AnyAsync(a => a.ReviewId == integrationEvent.ReviewId, cancellationToken);
+            if (existing) return;
 
-        foreach (var aspect in pred.AspectSentiments)
-        {
-            db.ReviewAspects.Add(new ReviewAspect
+            if (quotaContract != null)
+            {
+                var allowed = await quotaContract.TryConsumeMonthlyQuotaAsync(db.CurrentTenantId, 1, cancellationToken);
+                if (!allowed)
+                    return;
+            }
+
+            var pred = await inferenceService.PredictOneAsync(integrationEvent.ReviewText);
+
+            var aiAnalysis = new ReviewAIAnalysis
             {
                 ReviewId = integrationEvent.ReviewId,
-                MacroCategory = aspect.Macro ?? Taxonomy.MicroToMacro.GetValueOrDefault(aspect.Micro, "OTHERS"),
-                MicroAspect = aspect.Micro,
-                Sentiment = aspect.Sentiment,
-                AspectScore = aspect.AspectScore,
-                AspectThreshold = aspect.AspectThreshold,
-                SentimentScore = aspect.SentimentScore,
-                SentimentThreshold = aspect.SentimentThreshold,
-                EvidenceText = aspect.Evidence,
-                EvidenceStart = aspect.EvidenceStart,
-                EvidenceEnd = aspect.EvidenceEnd,
-                EvidenceSource = aspect.EvidenceSource,
-                OverrideReason = aspect.OverrideReason
-            });
-        }
+                OverallSentiment = pred.OverallSentiment.Label,
+                SentimentScore = pred.OverallSentiment.Score,
+                IsSpam = pred.Spam,
+                IsIntentQa = pred.IntentQa,
+                CustomerInsight = pred.Insight?.CustomerInsight,
+                RootCause = pred.Insight?.RootCause,
+                BusinessRecommendation = pred.Insight?.BusinessRecommendation,
+                SuggestedSellerResponse = pred.Insight?.SuggestedSellerResponse,
+                ModelVersion = "ViSoBERT-ABSA-v8",
+                ProcessedAt = DateTimeOffset.UtcNow
+            };
+            db.ReviewAIAnalyses.Add(aiAnalysis);
 
-        await db.SaveChangesAsync(cancellationToken);
+            foreach (var aspect in pred.AspectSentiments)
+            {
+                db.ReviewAspects.Add(new ReviewAspect
+                {
+                    ReviewId = integrationEvent.ReviewId,
+                    MacroCategory = aspect.Macro ?? Taxonomy.MicroToMacro.GetValueOrDefault(aspect.Micro, "OTHERS"),
+                    MicroAspect = aspect.Micro,
+                    Sentiment = aspect.Sentiment,
+                    AspectScore = aspect.AspectScore,
+                    AspectThreshold = aspect.AspectThreshold,
+                    SentimentScore = aspect.SentimentScore,
+                    SentimentThreshold = aspect.SentimentThreshold,
+                    EvidenceText = aspect.Evidence,
+                    EvidenceStart = aspect.EvidenceStart,
+                    EvidenceEnd = aspect.EvidenceEnd,
+                    EvidenceSource = aspect.EvidenceSource,
+                    OverrideReason = aspect.OverrideReason
+                });
+            }
 
-        await eventBus.PublishAsync(new ReviewAnalyzedIntegrationEvent(
-            integrationEvent.ReviewId,
-            pred.OverallSentiment.Label,
-            pred.OverallSentiment.Score,
-            pred.Insight?.RootCause,
-            pred.Insight?.SuggestedSellerResponse), cancellationToken);
+            var keywords = KeywordExtractor.ExtractFromPrediction(pred.AspectSentiments);
+            foreach (var kw in keywords)
+            {
+                db.ReviewKeywords.Add(new ReviewKeyword
+                {
+                    ReviewId = integrationEvent.ReviewId,
+                    Keyword = kw.Keyword,
+                    Weight = kw.Weight
+                });
+            }
 
-        if (pred.OverallSentiment.Label == "NEG")
-        {
-            await eventBus.PublishAsync(new NegativeReviewDetectedIntegrationEvent(
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                // Bảo vệ idempotent khi nhiều worker replica chạy đồng thời chạm unique index IX_ReviewAIAnalysis_ReviewId
+                if (await db.ReviewAIAnalyses.AsNoTracking().AnyAsync(a => a.ReviewId == integrationEvent.ReviewId, cancellationToken))
+                    return;
+                throw;
+            }
+
+            await eventBus.PublishAsync(new ReviewAnalyzedIntegrationEvent(
                 integrationEvent.ReviewId,
+                pred.OverallSentiment.Label,
+                pred.OverallSentiment.Score,
+                pred.Insight?.RootCause,
+                pred.Insight?.SuggestedSellerResponse,
                 integrationEvent.StoreId,
-                "Khách hàng",
-                "",
-                $"Đánh giá tiêu cực {integrationEvent.Rating} sao",
-                integrationEvent.ReviewText,
-                integrationEvent.Rating <= 2 ? "HIGH" : "MEDIUM"), cancellationToken);
+                integrationEvent.Rating), cancellationToken);
+
+            if (pred.OverallSentiment.Label == "NEG")
+            {
+                var priority = integrationEvent.Rating <= 1 ? "URGENT"
+                    : integrationEvent.Rating == 2 ? "HIGH"
+                    : "MEDIUM";
+                await eventBus.PublishAsync(new NegativeReviewDetectedIntegrationEvent(
+                    integrationEvent.ReviewId,
+                    integrationEvent.StoreId,
+                    "Khách hàng",
+                    "",
+                    $"Đánh giá tiêu cực {integrationEvent.Rating} sao",
+                    integrationEvent.ReviewText,
+                    priority), cancellationToken);
+            }
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 }
