@@ -133,6 +133,27 @@ public class ResponseController(IResponseService responseService) : ControllerBa
         return Ok(history);
     }
 
+    [HttpPut("responses/{id:guid}/approve")]
+    [ProducesResponseType(typeof(ReviewResponseItemDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ApproveDraft(Guid id)
+    {
+        var userId = GetUserId();
+        if (userId == null) return Unauthorized();
+
+        try
+        {
+            var approved = await responseService.ApproveDraftResponseAsync(id, userId.Value);
+            if (approved == null) return NotFound(new { detail = "Response not found." });
+            return Ok(approved);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { detail = ex.Message });
+        }
+    }
+
     private Guid? GetUserId()
     {
         var claim = User.FindFirstValue(ClaimTypes.NameIdentifier);

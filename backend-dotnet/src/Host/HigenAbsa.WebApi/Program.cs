@@ -16,6 +16,7 @@ using Serilog;
 using HigenAbsa.Infrastructure;
 using HigenAbsa.Modules.CoreSync;
 using HigenAbsa.Modules.Engagement;
+using HigenAbsa.Modules.Engagement.Endpoints;
 using HigenAbsa.Modules.Inference;
 using HigenAbsa.Modules.Inference.Application.Services;
 using HigenAbsa.Modules.Reporting;
@@ -67,6 +68,7 @@ builder.Services.AddValidatorsFromAssemblies([
 // 4. Hạ tầng dùng chung (Data Protection, MemoryCache, DistributedCache, EventBus)
 builder.Services.AddHttpClient();
 builder.Services.AddSharedInfrastructure();
+builder.Services.AddDistributedMessaging(builder.Configuration, registerWebApiConsumers: true, isInferenceWorkerHost: false);
 
 // Tự động nâng cấp IDistributedCache sang Redis nếu cấu hình ConnectionStrings:Redis
 var redisConnection = builder.Configuration.GetConnectionString("Redis");
@@ -199,9 +201,33 @@ builder.Services.AddAuthentication(options =>
         ValidateLifetime = true,
         ClockSkew = TimeSpan.Zero
     };
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var accessToken = context.Request.Query["access_token"];
+            var path = context.HttpContext.Request.Path;
+            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+            {
+                context.Token = accessToken;
+            }
+            return Task.CompletedTask;
+        }
+    };
 });
 
+builder.Services.AddSignalR()
+    .AddJsonProtocol(options =>
+    {
+        options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+    });
+
 builder.Services.AddAuthorization();
+builder.Services.AddHsts(options =>
+{
+    options.MaxAge = TimeSpan.FromDays(365);
+    options.IncludeSubDomains = true;
+});
 
 // 9. Cấu hình CORS chặt chẽ theo whitelist Cors:AllowedOrigins
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
@@ -253,6 +279,20 @@ app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseSerilogRequestLogging();
 
+// P2-OPS-01: Security Response Headers (CSP, X-Frame-Options, X-Content-Type-Options, HSTS)
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
+    context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+    context.Response.Headers.TryAdd("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'");
+    if (!app.Environment.IsDevelopment())
+    {
+        context.Response.Headers.TryAdd("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    await next();
+});
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
@@ -274,6 +314,7 @@ app.UseAuthorization();
 app.UseOutputCache();
 
 app.MapControllers();
+app.MapHub<NotificationHub>("/hubs/notifications");
 
 // Chuyển hướng trang chủ về Swagger UI (Development) hoặc thông tin hệ thống
 app.MapGet("/", () => app.Environment.IsDevelopment()

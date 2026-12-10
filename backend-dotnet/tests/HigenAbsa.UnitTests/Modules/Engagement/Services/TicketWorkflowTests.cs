@@ -326,4 +326,121 @@ public class TicketWorkflowTests
         Assert.NotNull(authAttr);
         Assert.Null(anonAttr);
     }
+
+    [Fact]
+    public async Task GetTicketsAsync_PageSize50_UsesBatchLookupWithZeroNPlusOneCalls()
+    {
+        // [P2-OPT-01] Seed 50 Ticket gắn Review & Staff và kiểm chứng không gọi GetByIdAsync lặp
+        using var context = new EngagementTestContext();
+        var storeId = Guid.NewGuid();
+        var staffIds = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToList();
+        for (int s = 0; s < staffIds.Count; s++)
+        {
+            context.UserLookup.Users[staffIds[s]] = new UserContractDto(
+                staffIds[s], $"CSKH #{s + 1}", $"cskh{s + 1}@higen.vn", "CSKH_STAFF", true);
+        }
+
+        for (int i = 0; i < 50; i++)
+        {
+            var reviewId = Guid.NewGuid();
+            var assigneeId = staffIds[i % staffIds.Count];
+            context.ReviewLookup.Reviews[reviewId] = new ReviewContractDto(
+                reviewId, storeId, 1, $"Đánh giá lỗi #{i + 1}", DateTimeOffset.UtcNow, "PENDING");
+            context.DbContext.Tickets.Add(new Ticket
+            {
+                Id = Guid.NewGuid(),
+                ReviewId = reviewId,
+                StoreId = storeId,
+                AssignedToUserId = assigneeId,
+                CustomerName = $"Khách {i + 1}",
+                Title = $"Ticket {i + 1}",
+                Priority = "HIGH",
+                Status = "OPEN"
+            });
+        }
+        await context.DbContext.SaveChangesAsync();
+
+        var page = await context.TicketService.GetTicketsAsync(1, 50, null, null, null);
+
+        Assert.Equal(50, page.TotalCount);
+        Assert.Equal(50, page.Items.Count);
+        Assert.All(page.Items, item =>
+        {
+            Assert.StartsWith("Đánh giá lỗi #", item.ReviewComment);
+            Assert.StartsWith("CSKH #", item.AssignedToName);
+        });
+        Assert.Equal(0, context.ReviewLookup.GetByIdCalls);
+        Assert.Equal(1, context.ReviewLookup.GetByIdsCalls);
+        Assert.Equal(0, context.UserLookup.GetByIdCalls);
+        Assert.Equal(1, context.UserLookup.GetByIdsCalls);
+    }
+
+    [Fact]
+    public async Task TicketCreationAndSlaEscalation_CalculatesUrgentDueAt2HoursAndEscalatesOverdueOnce()
+    {
+        // [P2-ENG-03] Ticket URGENT có DueAt = CreatedAt + 2h; Ticket quá hạn SLA tự tăng 1 bậc Priority, IsSlaBreached=true và chỉ phát SLA_BREACHED đúng 1 lần
+        using var context = new EngagementTestContext();
+        var storeId = Guid.NewGuid();
+        var urgentReviewId = Guid.NewGuid();
+
+        await context.NegativeReviewHandler.HandleAsync(new NegativeReviewDetectedIntegrationEvent(
+            urgentReviewId, storeId, "Khách SLA", "", "Khiếu nại khẩn", "Hỏng hoàn toàn", "URGENT"));
+
+        var urgentTicket = await context.DbContext.Tickets.SingleAsync(t => t.ReviewId == urgentReviewId);
+        Assert.NotNull(urgentTicket.DueAt);
+        var diffHours = (urgentTicket.DueAt!.Value - urgentTicket.CreatedAt).TotalHours;
+        Assert.InRange(diffHours, 1.99, 2.01);
+        Assert.False(urgentTicket.IsSlaBreached);
+
+        // Tạo 1 ticket MEDIUM đã quá hạn 1 giờ và 1 ticket RESOLVED cũng quá hạn (không được leo thang)
+        var now = DateTimeOffset.UtcNow;
+        var overdueMedium = new Ticket
+        {
+            Id = Guid.NewGuid(),
+            ReviewId = Guid.NewGuid(),
+            StoreId = storeId,
+            Title = "Ticket quá hạn MEDIUM",
+            Priority = "MEDIUM",
+            Status = "OPEN",
+            DueAt = now.AddHours(-1),
+            CreatedAt = now.AddHours(-25)
+        };
+        var resolvedTicket = new Ticket
+        {
+            Id = Guid.NewGuid(),
+            ReviewId = Guid.NewGuid(),
+            StoreId = storeId,
+            Title = "Ticket đã xong",
+            Priority = "LOW",
+            Status = "RESOLVED",
+            DueAt = now.AddHours(-5),
+            CreatedAt = now.AddHours(-53)
+        };
+        context.DbContext.Tickets.AddRange(overdueMedium, resolvedTicket);
+        await context.DbContext.SaveChangesAsync();
+
+        // Quét lần 1 -> leo thang đúng 1 ticket MEDIUM -> HIGH
+        var escalatedFirst = await context.TicketService.EscalateOverdueTicketsAsync(now);
+        Assert.Equal(1, escalatedFirst);
+
+        var updatedMedium = await context.DbContext.Tickets.FindAsync(overdueMedium.Id);
+        Assert.NotNull(updatedMedium);
+        Assert.True(updatedMedium!.IsSlaBreached);
+        Assert.NotNull(updatedMedium.EscalatedAt);
+        Assert.Equal("HIGH", updatedMedium.Priority);
+
+        var slaNotifs = await context.DbContext.Notifications
+            .Where(n => n.ReferenceId == overdueMedium.Id && n.Type == "SLA_BREACHED")
+            .ToListAsync();
+        var slaNotif = Assert.Single(slaNotifs);
+        Assert.Equal("CRITICAL", slaNotif.Severity);
+
+        // Quét lần 2 -> không spam lặp lại
+        var escalatedSecond = await context.TicketService.EscalateOverdueTicketsAsync(now.AddMinutes(1));
+        Assert.Equal(0, escalatedSecond);
+        Assert.Single(context.DbContext.Notifications.Where(n => n.ReferenceId == overdueMedium.Id && n.Type == "SLA_BREACHED"));
+
+        var stats = await context.TicketService.GetTicketStatsAsync();
+        Assert.Equal(1, stats.SlaBreachedCount);
+    }
 }

@@ -50,12 +50,29 @@ public sealed class CoreSyncTestContext : IDisposable
 public sealed class FakeInferenceLookup : IInferenceLookupContract
 {
     public Dictionary<Guid, InferenceSummaryContractDto> Analyses { get; } = [];
+    public int GetAnalysisByReviewIdCalls { get; private set; }
+    public int GetAnalysesByReviewIdsCalls { get; private set; }
 
     public Task<InferenceSummaryContractDto?> GetAnalysisByReviewIdAsync(
         Guid reviewId,
         CancellationToken cancellationToken = default)
     {
+        GetAnalysisByReviewIdCalls++;
         Analyses.TryGetValue(reviewId, out var dto);
         return Task.FromResult(dto);
+    }
+
+    public Task<Dictionary<Guid, InferenceSummaryContractDto>> GetAnalysesByReviewIdsAsync(
+        IEnumerable<Guid> reviewIds,
+        CancellationToken cancellationToken = default)
+    {
+        GetAnalysesByReviewIdsCalls++;
+        var result = new Dictionary<Guid, InferenceSummaryContractDto>();
+        foreach (var id in reviewIds.Distinct())
+        {
+            if (Analyses.TryGetValue(id, out var dto))
+                result[id] = dto;
+        }
+        return Task.FromResult(result);
     }
 }

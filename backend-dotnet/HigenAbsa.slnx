@@ -2,6 +2,7 @@
   <Folder Name="/src/" />
   <Folder Name="/src/Host/">
     <Project Path="src/Host/HigenAbsa.WebApi/HigenAbsa.WebApi.csproj" />
+    <Project Path="src/Host/HigenAbsa.InferenceWorker/HigenAbsa.InferenceWorker.csproj" />
   </Folder>
   <Folder Name="/src/Infrastructure/">
     <Project Path="src/Infrastructure/HigenAbsa.Infrastructure/HigenAbsa.Infrastructure.csproj" />

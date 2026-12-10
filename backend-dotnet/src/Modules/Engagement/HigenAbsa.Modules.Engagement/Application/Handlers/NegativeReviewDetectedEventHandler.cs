@@ -1,3 +1,4 @@
+using HigenAbsa.Modules.Engagement.Application.Services;
 using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Events;
@@ -6,7 +7,9 @@ using Microsoft.EntityFrameworkCore;
 namespace HigenAbsa.Modules.Engagement.Application.Handlers;
 
 public sealed class NegativeReviewDetectedEventHandler(
-    EngagementDbContext db) : IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>
+    EngagementDbContext db,
+    INotificationService? notificationService = null,
+    INegativeSpikeDetector? spikeDetector = null) : IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>
 {
     public async Task HandleAsync(
         NegativeReviewDetectedIntegrationEvent integrationEvent,
@@ -16,6 +19,7 @@ public sealed class NegativeReviewDetectedEventHandler(
             .AnyAsync(t => t.ReviewId == integrationEvent.ReviewId, cancellationToken);
         if (existing) return;
 
+        var now = DateTimeOffset.UtcNow;
         var ticket = new Ticket
         {
             Id = Guid.NewGuid(),
@@ -27,11 +31,53 @@ public sealed class NegativeReviewDetectedEventHandler(
             Description = integrationEvent.Description,
             Priority = integrationEvent.Priority,
             Status = "OPEN",
-            CreatedAt = DateTimeOffset.UtcNow
+            DueAt = TicketSlaPolicy.CalculateDueAt(integrationEvent.Priority, now),
+            IsSlaBreached = false,
+            CreatedAt = now
         };
 
         db.Tickets.Add(ticket);
         await db.SaveChangesAsync(cancellationToken);
+
+        if (notificationService != null)
+        {
+            var severity = integrationEvent.Priority is "URGENT" or "HIGH" ? "WARNING" : "INFO";
+
+            await notificationService.CreateAndDispatchAsync(
+                userId: null,
+                storeId: integrationEvent.StoreId,
+                type: "NEGATIVE_REVIEW",
+                severity: severity,
+                title: integrationEvent.Title,
+                message: $"Phát hiện đánh giá tiêu cực từ {integrationEvent.CustomerName}: {integrationEvent.Description}",
+                referenceId: integrationEvent.ReviewId,
+                referenceType: "REVIEW",
+                ct: cancellationToken);
+
+            await notificationService.CreateAndDispatchAsync(
+                userId: null,
+                storeId: integrationEvent.StoreId,
+                type: "TICKET_CREATED",
+                severity: severity,
+                title: $"Ticket mới [{integrationEvent.Priority}]: {integrationEvent.Title}",
+                message: $"Ticket CSKH vừa được tạo tự động cho khách hàng {integrationEvent.CustomerName}.",
+                referenceId: ticket.Id,
+                referenceType: "TICKET",
+                ct: cancellationToken);
+        }
+
+        if (spikeDetector != null)
+        {
+            int inferredRating = integrationEvent.Priority == "URGENT" ? 1 : integrationEvent.Priority == "HIGH" ? 2 : 3;
+            await spikeDetector.RecordAndCheckSpikeAsync(
+                integrationEvent.StoreId,
+                integrationEvent.ReviewId,
+                "NEG",
+                inferredRating,
+                integrationEvent.Title,
+                integrationEvent.Description,
+                cancellationToken);
+        }
     }
 }
 

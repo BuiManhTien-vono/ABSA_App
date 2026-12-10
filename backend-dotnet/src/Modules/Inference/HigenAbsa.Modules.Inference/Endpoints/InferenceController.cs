@@ -303,6 +303,20 @@ public class InferenceController(
         return File(bytes, "application/x-ndjson", $"higen_absa_feedback_{DateTime.UtcNow:yyyyMMdd}.jsonl");
     }
 
+    /// <summary>
+    /// P2-INF-01: Chạy trích xuất bổ sung từ khóa từ các ReviewAspects đã tồn tại trước đó trong CSDL.
+    /// </summary>
+    [HttpPost("/api/v1/inference/keywords/backfill")]
+    [Authorize(Roles = "ADMIN,SUPER_ADMIN")]
+    [ProducesResponseType(typeof(KeywordBackfillResultDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> BackfillKeywords(
+        [FromServices] IKeywordBackfillService backfillService,
+        CancellationToken ct = default)
+    {
+        var result = await backfillService.BackfillMissingKeywordsAsync(ct);
+        return Ok(result);
+    }
+
     private void EnqueueForPersistence(PredictionResult prediction)
     {
         if (persistenceQueue != null)

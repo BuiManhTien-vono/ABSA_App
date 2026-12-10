@@ -27,6 +27,29 @@ GO
 -- 1. SCHEMA: security
 -- =============================================================================
 
+IF OBJECT_ID('security.Tenants', 'U') IS NULL
+BEGIN
+    CREATE TABLE security.Tenants (
+        Id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        Name NVARCHAR(200) NOT NULL,
+        PlanTier NVARCHAR(50) NOT NULL DEFAULT 'PRO',
+        IsActive BIT NOT NULL DEFAULT 1,
+        QuotaPerMonth INT NOT NULL DEFAULT 10000,
+        UsedQuotaThisMonth INT NOT NULL DEFAULT 0,
+        QuotaPeriodStart DATETIMEOFFSET NOT NULL DEFAULT '2026-01-01T00:00:00+00:00',
+        CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+        UpdatedAt DATETIMEOFFSET NULL
+    );
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM security.Tenants WHERE Id = '00000000-0000-0000-0000-000000000001')
+BEGIN
+    INSERT INTO security.Tenants (Id, Name, PlanTier, IsActive, QuotaPerMonth, UsedQuotaThisMonth, QuotaPeriodStart, CreatedAt)
+    VALUES ('00000000-0000-0000-0000-000000000001', N'HIGEN Default Tenant', 'ENTERPRISE', 1, 100000, 0, '2026-01-01T00:00:00+00:00', SYSDATETIMEOFFSET());
+END
+GO
+
 IF OBJECT_ID('security.SystemUsers', 'U') IS NULL
 BEGIN
     CREATE TABLE security.SystemUsers (
@@ -219,6 +242,14 @@ BEGIN
         Weight REAL NOT NULL DEFAULT 1.0
     );
     CREATE INDEX IX_ReviewKeywords_ReviewId ON inference.ReviewKeywords(ReviewId);
+    CREATE INDEX IX_ReviewKeywords_Keyword ON inference.ReviewKeywords(Keyword);
+END
+GO
+
+IF OBJECT_ID('inference.ReviewKeywords', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ReviewKeywords_Keyword' AND object_id = OBJECT_ID('inference.ReviewKeywords'))
+BEGIN
+    CREATE INDEX IX_ReviewKeywords_Keyword ON inference.ReviewKeywords(Keyword);
 END
 GO
 
@@ -322,11 +353,45 @@ BEGIN
         AssignedToUserId UNIQUEIDENTIFIER NULL,
         ResolutionNote NVARCHAR(MAX) NULL,
         ResolvedAt DATETIMEOFFSET NULL,
+        DueAt DATETIMEOFFSET NULL,
+        IsSlaBreached BIT NOT NULL DEFAULT 0,
+        EscalatedAt DATETIMEOFFSET NULL,
         CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
         UpdatedAt DATETIMEOFFSET NULL
     );
     CREATE INDEX IX_Tickets_AssignedToUserId_Status ON engagement.Tickets(AssignedToUserId, Status);
     CREATE INDEX IX_Tickets_ReviewId ON engagement.Tickets(ReviewId);
+    CREATE INDEX IX_Tickets_Status_IsSlaBreached_DueAt ON engagement.Tickets(Status, IsSlaBreached, DueAt);
+END
+GO
+
+IF COL_LENGTH('engagement.Tickets', 'DueAt') IS NULL
+    ALTER TABLE engagement.Tickets ADD DueAt DATETIMEOFFSET NULL;
+IF COL_LENGTH('engagement.Tickets', 'IsSlaBreached') IS NULL
+    ALTER TABLE engagement.Tickets ADD IsSlaBreached BIT NOT NULL DEFAULT 0;
+IF COL_LENGTH('engagement.Tickets', 'EscalatedAt') IS NULL
+    ALTER TABLE engagement.Tickets ADD EscalatedAt DATETIMEOFFSET NULL;
+GO
+
+IF OBJECT_ID('engagement.Notifications', 'U') IS NULL
+BEGIN
+    CREATE TABLE engagement.Notifications (
+        Id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        UserId UNIQUEIDENTIFIER NULL,
+        StoreId UNIQUEIDENTIFIER NULL,
+        Type NVARCHAR(50) NOT NULL DEFAULT 'NEGATIVE_REVIEW',
+        Severity NVARCHAR(20) NOT NULL DEFAULT 'INFO',
+        Title NVARCHAR(255) NOT NULL,
+        Message NVARCHAR(MAX) NOT NULL,
+        ReferenceId UNIQUEIDENTIFIER NULL,
+        ReferenceType NVARCHAR(50) NULL,
+        IsRead BIT NOT NULL DEFAULT 0,
+        ReadAt DATETIMEOFFSET NULL,
+        CreatedAt DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+        UpdatedAt DATETIMEOFFSET NULL
+    );
+    CREATE INDEX IX_Notifications_UserId_IsRead_CreatedAt ON engagement.Notifications(UserId, IsRead, CreatedAt);
+    CREATE INDEX IX_Notifications_StoreId_Type_CreatedAt ON engagement.Notifications(StoreId, Type, CreatedAt);
 END
 GO
 
@@ -445,5 +510,87 @@ IF NOT EXISTS (SELECT 1 FROM engagement.AutomationRules WHERE Id = '88888888-888
 BEGIN
     INSERT INTO engagement.AutomationRules (Id, StoreId, RuleName, MinRating, MaxRating, ActionType, DelayMinutes, IsEnabled, CreatedAt)
     VALUES ('88888888-8888-8888-8888-888888888888', '22222222-2222-2222-2222-222222222222', N'Tự động phản hồi đánh giá tích cực', 5, 5, 'AUTO_REPLY_IMMEDIATELY', 0, 1, SYSDATETIMEOFFSET());
+END
+GO
+
+-- =============================================================================
+-- P3-SAAS-01: BỔ SUNG CỘT TenantId & INDEX CÔ LẬP DỮ LIỆU TRÊN TOÀN BỘ 5 SCHEMA
+-- =============================================================================
+DECLARE @TenantTables TABLE (SchemaName SYSNAME, TableName SYSNAME);
+INSERT INTO @TenantTables VALUES
+    ('security', 'SystemUsers'),
+    ('security', 'RefreshTokens'),
+    ('coresync', 'StoreConnections'),
+    ('coresync', 'Products'),
+    ('coresync', 'Customers'),
+    ('coresync', 'Reviews'),
+    ('inference', 'ReviewAIAnalysis'),
+    ('inference', 'ReviewAspects'),
+    ('inference', 'ReviewKeywords'),
+    ('inference', 'LabelFeedbacks'),
+    ('engagement', 'ResponseTemplates'),
+    ('engagement', 'AutomationRules'),
+    ('engagement', 'ReviewResponses'),
+    ('engagement', 'Tickets'),
+    ('engagement', 'Notifications'),
+    ('reporting', 'AuditLogs'),
+    ('reporting', 'DailyPlatformSummaries');
+
+DECLARE @sch SYSNAME, @tbl SYSNAME, @sql NVARCHAR(MAX);
+DECLARE cur CURSOR LOCAL FAST_FORWARD FOR SELECT SchemaName, TableName FROM @TenantTables;
+OPEN cur;
+FETCH NEXT FROM cur INTO @sch, @tbl;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    IF OBJECT_ID(@sch + '.' + @tbl, 'U') IS NOT NULL
+    BEGIN
+        IF COL_LENGTH(@sch + '.' + @tbl, 'TenantId') IS NULL
+        BEGIN
+            SET @sql = N'ALTER TABLE ' + QUOTENAME(@sch) + N'.' + QUOTENAME(@tbl)
+                     + N' ADD TenantId UNIQUEIDENTIFIER NOT NULL CONSTRAINT '
+                     + QUOTENAME('DF_' + @sch + '_' + @tbl + '_TenantId')
+                     + N' DEFAULT ''00000000-0000-0000-0000-000000000001'';';
+            EXEC sp_executesql @sql;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_' + @tbl + '_TenantId' AND object_id = OBJECT_ID(@sch + '.' + @tbl))
+        BEGIN
+            SET @sql = N'CREATE INDEX ' + QUOTENAME('IX_' + @tbl + '_TenantId')
+                     + N' ON ' + QUOTENAME(@sch) + N'.' + QUOTENAME(@tbl) + N'(TenantId);';
+            EXEC sp_executesql @sql;
+        END
+    END
+    FETCH NEXT FROM cur INTO @sch, @tbl;
+END
+CLOSE cur;
+DEALLOCATE cur;
+GO
+
+-- =============================================================================
+-- P3-SAAS-02: SCHEMA messaging & BẢNG OutboxMessages CHO TRANSACTIONAL OUTBOX
+-- =============================================================================
+IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = N'messaging')
+    EXEC('CREATE SCHEMA [messaging]');
+GO
+
+IF OBJECT_ID('messaging.OutboxMessages', 'U') IS NULL
+BEGIN
+    CREATE TABLE messaging.OutboxMessages (
+        Id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        EventId UNIQUEIDENTIFIER NOT NULL,
+        TenantId UNIQUEIDENTIFIER NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001',
+        EventType NVARCHAR(500) NOT NULL,
+        PayloadJson NVARCHAR(MAX) NOT NULL,
+        OccurredOnUtc DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+        ProcessedOnUtc DATETIMEOFFSET NULL,
+        RetryCount INT NOT NULL DEFAULT 0,
+        NextRetryAtUtc DATETIMEOFFSET NULL,
+        LastError NVARCHAR(2000) NULL,
+        IsDeadLettered BIT NOT NULL DEFAULT 0,
+        LockedBy NVARCHAR(128) NULL,
+        LockedUntilUtc DATETIMEOFFSET NULL
+    );
+    CREATE UNIQUE INDEX IX_OutboxMessages_EventId ON messaging.OutboxMessages(EventId);
+    CREATE INDEX IX_OutboxMessages_Relay ON messaging.OutboxMessages(IsDeadLettered, ProcessedOnUtc, NextRetryAtUtc);
 END
 GO

@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
+import notificationService from '../../services/notificationService';
 import './MainLayout.css';
 
 const PAGE_TITLES = {
@@ -19,6 +21,15 @@ const PAGE_TITLES = {
 
 export default function MainLayout() {
   const location = useLocation();
+
+  useEffect(() => {
+    notificationService.syncFromServer();
+    notificationService.startRealtime();
+    return () => {
+      notificationService.stopRealtime();
+    };
+  }, []);
+
   let title;
   if (location.pathname.match(/^\/products\/[^/]+\/[^/]+$/) || location.pathname.match(/^\/connect\/shopee\/[^/]+\/products\/[^/]+/)) {
     title = 'Chi tiết sản phẩm';
