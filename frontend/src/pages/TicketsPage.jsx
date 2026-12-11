@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Headset, CheckCircle2, Clock, LayoutGrid, Table2, X,
-  CircleAlert, Sparkles, Database, AlertCircle
+  CircleAlert, Sparkles, Database, AlertCircle, MessageSquare, Send
 } from 'lucide-react';
 import ticketService from '../services/ticketService';
 import storeService from '../services/storeService';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './TicketsPage.css';
 
 const PRIORITY_BADGE = {
@@ -66,46 +67,53 @@ function formatSlaCountdown(dueAt, isBreached, status) {
 }
 
 export default function TicketsPage() {
-  const [tickets, setTickets] = useState([]);
-  const [serverStats, setServerStats] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useAppQueryClient();
   const [seeding, setSeeding] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [mutationError, setMutationError] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const [comments, setComments] = useState([]);
+  const [commentText, setCommentText] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
   const [viewMode, setViewMode] = useState('kanban'); // 'kanban' | 'table'
 
-  useEffect(() => {
-    loadData();
-  }, [statusFilter]);
+  const ticketsQuery = useAppQuery({
+    queryKey: ['tickets', statusFilter || ''],
+    queryFn: () => ticketService.getTickets({ pageSize: 100, status: statusFilter || undefined }),
+  });
+
+  const statsQuery = useAppQuery({
+    queryKey: ['ticket-stats'],
+    queryFn: () => ticketService.getStats().catch(() => null),
+  });
+
+  const tickets = useMemo(
+    () => (Array.isArray(ticketsQuery.data?.items) ? ticketsQuery.data.items.map(mapTicketDto) : []),
+    [ticketsQuery.data]
+  );
+  const serverStats = statsQuery.data ?? null;
+  const loading = ticketsQuery.isLoading;
+  const errorMessage = mutationError
+    || (ticketsQuery.error ? (ticketsQuery.error?.message || 'Không thể tải danh sách Ticket từ máy chủ.') : '');
 
   async function loadData() {
-    try {
-      setLoading(true);
-      setErrorMessage('');
-      const [tRes, sRes] = await Promise.all([
-        ticketService.getTickets({ pageSize: 100, status: statusFilter || undefined }),
-        ticketService.getStats().catch(() => null),
-      ]);
-      if (sRes) setServerStats(sRes);
-      setTickets(Array.isArray(tRes?.items) ? tRes.items.map(mapTicketDto) : []);
-    } catch (err) {
-      console.error(err);
-      setErrorMessage(err?.message || 'Không thể tải danh sách Ticket từ máy chủ.');
-      setTickets([]);
-    } finally {
-      setLoading(false);
-    }
+    setMutationError('');
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['tickets'] }),
+      queryClient.invalidateQueries({ queryKey: ['ticket-stats'] }),
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    ]);
   }
 
   async function handleSeedSampleCatalog() {
     try {
       setSeeding(true);
+      setMutationError('');
       await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
       await loadData();
     } catch (err) {
-      setErrorMessage('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
+      setMutationError('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
     } finally {
       setSeeding(false);
     }
@@ -114,8 +122,12 @@ export default function TicketsPage() {
   async function openTicketDetail(ticket) {
     setSelectedTicket(ticket);
     setResolutionNotes(ticket.resolutionNotes || '');
+    setComments([]);
     try {
-      const detail = await ticketService.getTicketById(ticket.id);
+      const [detail, commentList] = await Promise.all([
+        ticketService.getTicketById(ticket.id).catch(() => null),
+        ticketService.getComments ? ticketService.getComments(ticket.id).catch(() => []) : Promise.resolve([]),
+      ]);
       if (detail) {
         const mapped = mapTicketDto(detail);
         setSelectedTicket((prev) => (prev && prev.id === ticket.id ? { ...prev, ...mapped } : prev));
@@ -123,8 +135,27 @@ export default function TicketsPage() {
           setResolutionNotes(mapped.resolutionNotes);
         }
       }
+      if (Array.isArray(commentList)) setComments(commentList);
     } catch {
       // Keep list item details when offline or fallback mock is active
+    }
+  }
+
+  async function handleAddComment(e) {
+    e.preventDefault();
+    if (!selectedTicket || !commentText.trim() || !ticketService.addComment) return;
+    try {
+      setPostingComment(true);
+      const created = await ticketService.addComment(selectedTicket.id, {
+        content: commentText.trim(),
+        is_internal: true,
+      });
+      if (created) setComments((prev) => [...prev, created]);
+      setCommentText('');
+    } catch (err) {
+      alert('Không thể gửi bình luận: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setPostingComment(false);
     }
   }
 
@@ -133,9 +164,7 @@ export default function TicketsPage() {
     if (!selectedTicket || !resolutionNotes.trim()) return;
     try {
       await ticketService.resolveTicket(selectedTicket.id, resolutionNotes);
-
-      // Update local state
-      setTickets(prev => prev.map(t => t.id === selectedTicket.id ? { ...t, status: 'RESOLVED', resolutionNotes } : t));
+      await loadData();
       alert('Đã giải quyết ticket thành công!');
       setSelectedTicket(null);
       setResolutionNotes('');
@@ -148,7 +177,7 @@ export default function TicketsPage() {
     if (e) e.stopPropagation();
     try {
       await ticketService.updateStatus(ticketId, newStatus);
-      setTickets(prev => prev.map(t => t.id === ticketId ? { ...t, status: newStatus } : t));
+      await loadData();
       if (selectedTicket?.id === ticketId) {
         setSelectedTicket(prev => prev ? { ...prev, status: newStatus } : null);
       }
@@ -470,6 +499,42 @@ export default function TicketsPage() {
                 </button>
               </div>
             </form>
+
+            {/* Internal CSKH Comments Thread (NV7-D) */}
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 10 }}>
+                <MessageSquare size={14} color="#4f46e5" />
+                Trao đổi nội bộ CSKH ({comments.length})
+              </div>
+              <div style={{ maxHeight: 150, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                {comments.length === 0 ? (
+                  <div style={{ fontSize: 12, color: '#94a3b8' }}>Chưa có ghi chú nội bộ nào trên Ticket này.</div>
+                ) : (
+                  comments.map((c) => (
+                    <div key={c.id} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '8px 10px', fontSize: 12.5 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: 11, color: '#64748b' }}>
+                        <strong>{c.authorName ?? c.author_name ?? 'CSKH'}</strong>
+                        <span>{(c.createdAt ?? c.created_at) ? new Date(c.createdAt ?? c.created_at).toLocaleString('vi-VN') : ''}</span>
+                      </div>
+                      <div style={{ color: '#334155' }}>{c.content}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+              <form onSubmit={handleAddComment} style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Thêm ghi chú trao đổi nội bộ..."
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button type="submit" className="btn btn--secondary btn--sm" disabled={postingComment || !commentText.trim()}>
+                  <Send size={13} /> {postingComment ? '...' : 'Gửi'}
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       )}

@@ -8,6 +8,8 @@ export const ticketService = {
   updateStatus: (id, status) => apiClient.put(`/api/v1/tickets/${id}/status`, { status }),
   resolveTicket: (id, resolutionNotes) => apiClient.put(`/api/v1/tickets/${id}/resolve`, { resolution_notes: resolutionNotes }),
   getStats: () => apiClient.get('/api/v1/tickets/stats'),
+  getComments: (id) => apiClient.get(`/api/v1/tickets/${id}/comments`),
+  addComment: (id, payload) => apiClient.post(`/api/v1/tickets/${id}/comments`, payload),
 };
 
 export default ticketService;

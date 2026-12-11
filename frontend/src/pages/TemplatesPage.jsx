@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Plus, Trash2, FileText, Zap, X, Pencil, AlertCircle } from 'lucide-react';
 import responseService from '../services/responseService';
 import storeService from '../services/storeService';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './TemplatesPage.css';
 
 const SENTIMENT_BADGES = {
@@ -79,12 +80,9 @@ const EMPTY_RULE = {
 };
 
 export default function TemplatesPage() {
+  const queryClient = useAppQueryClient();
   const [activeTab, setActiveTab] = useState('templates');
-  const [templates, setTemplates] = useState([]);
-  const [rules, setRules] = useState([]);
-  const [storesList, setStoresList] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [mutationError, setMutationError] = useState('');
 
   // Form states
   const [showTplModal, setShowTplModal] = useState(false);
@@ -94,36 +92,45 @@ export default function TemplatesPage() {
   const [tplData, setTplData] = useState(EMPTY_TEMPLATE);
   const [ruleData, setRuleData] = useState(EMPTY_RULE);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  const templatesQuery = useAppQuery({
+    queryKey: ['templates'],
+    queryFn: () => responseService.getTemplates({ pageSize: 50 }),
+  });
 
-  async function loadData() {
-    try {
-      setLoading(true);
-      setErrorMessage('');
-      const [tRes, rRes, sRes] = await Promise.all([
-        responseService.getTemplates({ pageSize: 50 }),
-        responseService.getRules({ pageSize: 50 }),
-        storeService.getStores({ pageSize: 100 }).catch(() => null),
-      ]);
+  const rulesQuery = useAppQuery({
+    queryKey: ['automation-rules'],
+    queryFn: () => responseService.getRules({ pageSize: 50 }),
+  });
 
-      setTemplates(Array.isArray(tRes?.items) ? tRes.items.map(mapTemplateDto) : []);
-      setRules(Array.isArray(rRes?.items) ? rRes.items.map(mapRuleDto) : []);
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 100 }).catch(() => null),
+  });
 
-      const rawStores = sRes?.items || (Array.isArray(sRes) ? sRes : []);
-      setStoresList(rawStores.map((s) => ({
-        id: s.id,
-        storeName: s.storeName ?? s.store_name ?? 'Gian hàng',
-      })));
-    } catch (err) {
-      console.error(err);
-      setErrorMessage('Không thể tải cấu hình từ máy chủ: ' + (err?.message || 'Lỗi kết nối'));
-      setTemplates([]);
-      setRules([]);
-    } finally {
-      setLoading(false);
-    }
+  const templates = useMemo(
+    () => (Array.isArray(templatesQuery.data?.items) ? templatesQuery.data.items.map(mapTemplateDto) : []),
+    [templatesQuery.data]
+  );
+  const rules = useMemo(
+    () => (Array.isArray(rulesQuery.data?.items) ? rulesQuery.data.items.map(mapRuleDto) : []),
+    [rulesQuery.data]
+  );
+  const storesList = useMemo(() => {
+    const sRes = storesQuery.data;
+    const rawStores = sRes?.items || (Array.isArray(sRes) ? sRes : []);
+    return rawStores.map((s) => ({
+      id: s.id,
+      storeName: s.storeName ?? s.store_name ?? 'Gian hàng',
+    }));
+  }, [storesQuery.data]);
+
+  const loading = templatesQuery.isLoading || rulesQuery.isLoading;
+  const fetchErr = templatesQuery.error || rulesQuery.error;
+  const errorMessage = mutationError
+    || (fetchErr ? ('Không thể tải cấu hình từ máy chủ: ' + (fetchErr?.message || 'Lỗi kết nối')) : '');
+
+  function setErrorMessage(msg) {
+    setMutationError(msg || '');
   }
 
   async function handleCreateTemplate(e) {
@@ -138,8 +145,8 @@ export default function TemplatesPage() {
         target_sentiment: tplData.targetSentiment || null,
         target_aspect: tplData.targetAspect?.trim() || null,
       };
-      const created = await responseService.createTemplate(payload);
-      setTemplates(prev => [mapTemplateDto(created), ...prev]);
+      await responseService.createTemplate(payload);
+      await queryClient.invalidateQueries({ queryKey: ['templates'] });
       setShowTplModal(false);
       setTplData(EMPTY_TEMPLATE);
     } catch (err) {
@@ -198,12 +205,11 @@ export default function TemplatesPage() {
       };
 
       if (editingRuleId) {
-        const updated = await responseService.updateRule(editingRuleId, payload);
-        setRules(prev => prev.map(r => r.id === editingRuleId ? mapRuleDto(updated) : r));
+        await responseService.updateRule(editingRuleId, payload);
       } else {
-        const created = await responseService.createRule(payload);
-        setRules(prev => [mapRuleDto(created), ...prev]);
+        await responseService.createRule(payload);
       }
+      await queryClient.invalidateQueries({ queryKey: ['automation-rules'] });
 
       setShowRuleModal(false);
       setEditingRuleId(null);
@@ -216,9 +222,8 @@ export default function TemplatesPage() {
   async function handleToggleRule(id) {
     setErrorMessage('');
     try {
-      const res = await responseService.toggleRule(id);
-      const nextEnabled = res?.is_enabled ?? res?.isEnabled;
-      setRules(prev => prev.map(r => r.id === id ? { ...r, isEnabled: nextEnabled !== undefined ? nextEnabled : !r.isEnabled } : r));
+      await responseService.toggleRule(id);
+      await queryClient.invalidateQueries({ queryKey: ['automation-rules'] });
     } catch (err) {
       setErrorMessage('Không thể đổi trạng thái quy tắc: ' + (err?.message || 'Lỗi máy chủ'));
     }
@@ -229,7 +234,7 @@ export default function TemplatesPage() {
     setErrorMessage('');
     try {
       await responseService.deleteTemplate(id);
-      setTemplates(prev => prev.filter(t => t.id !== id));
+      await queryClient.invalidateQueries({ queryKey: ['templates'] });
     } catch (err) {
       setErrorMessage('Không thể xóa mẫu: ' + (err?.message || 'Lỗi máy chủ'));
     }

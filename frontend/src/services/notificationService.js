@@ -1,5 +1,4 @@
 // src/services/notificationService.js
-import * as signalR from '@microsoft/signalr';
 import apiClient from './apiClient';
 
 const STORAGE_KEY = 'absa_notifications_data';
@@ -113,11 +112,12 @@ class NotificationService {
   async startRealtime() {
     const token = getAuthToken();
     if (!token) return;
-    if (this.connection && this.connection.state === signalR.HubConnectionState.Connected) return;
+    if (this.connection && this.connection.state === 'Connected') return;
     if (this.startingPromise) return this.startingPromise;
 
     this.startingPromise = (async () => {
       try {
+        const signalR = await import('@microsoft/signalr');
         const connection = new signalR.HubConnectionBuilder()
           .withUrl(`${API_BASE}/hubs/notifications`, {
             accessTokenFactory: () => getAuthToken() || '',

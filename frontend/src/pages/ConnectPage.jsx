@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import {
   RefreshCw, Plus, Trash2, CheckCircle2, AlertTriangle, FileSpreadsheet,
   X, ChevronRight, Database, Store, AlertCircle
@@ -6,6 +6,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import storeService from '../services/storeService';
 import ExcelUploadModal from '../components/ExcelUploadModal';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 
 const PLATFORM_META = {
   SHOPEE: {
@@ -74,10 +75,7 @@ function normalizeStore(s) {
 
 export default function ConnectPage() {
   const navigate = useNavigate();
-  const [platforms, setPlatforms] = useState([]);
-  const [stores, setStores] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const queryClient = useAppQueryClient();
   const [seeding, setSeeding] = useState(false);
   const [syncingId, setSyncingId] = useState(null);
 
@@ -99,28 +97,34 @@ export default function ConnectPage() {
     window.setTimeout(() => setToast(null), 3500);
   }
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  const platformsQuery = useAppQuery({
+    queryKey: ['platforms'],
+    queryFn: () => storeService.getPlatforms(),
+  });
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 100 }),
+  });
+
+  const platforms = useMemo(() => {
+    const raw = platformsQuery.data;
+    return (Array.isArray(raw) ? raw : (raw?.items || [])).map(normalizePlatform);
+  }, [platformsQuery.data]);
+
+  const stores = useMemo(() => {
+    const raw = storesQuery.data;
+    return (raw?.items || (Array.isArray(raw) ? raw : [])).map(normalizeStore);
+  }, [storesQuery.data]);
+
+  const loading = platformsQuery.isLoading || storesQuery.isLoading;
+  const loadError = (platformsQuery.error || storesQuery.error)?.message
+    ? ((platformsQuery.error || storesQuery.error).message || 'Không thể tải danh sách sàn và gian hàng từ máy chủ.')
+    : '';
 
   async function loadData() {
-    try {
-      setLoading(true);
-      setLoadError('');
-      const [pRes, sRes] = await Promise.all([
-        storeService.getPlatforms(),
-        storeService.getStores({ pageSize: 100 }),
-      ]);
-      const normalizedPlatforms = (Array.isArray(pRes) ? pRes : (pRes?.items || [])).map(normalizePlatform);
-      const normalizedStores = (sRes?.items || (Array.isArray(sRes) ? sRes : [])).map(normalizeStore);
-      setPlatforms(normalizedPlatforms);
-      setStores(normalizedStores);
-    } catch (err) {
-      setLoadError(err?.message || 'Không thể tải danh sách sàn và gian hàng từ máy chủ.');
-      setStores([]);
-    } finally {
-      setLoading(false);
-    }
+    await queryClient.invalidateQueries({ queryKey: ['platforms'] });
+    await queryClient.invalidateQueries({ queryKey: ['stores'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
   }
 
   function openCreateModalForPlatform(platformCode = null) {

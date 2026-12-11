@@ -2,12 +2,14 @@ import { useEffect, useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   MessageSquare, Search, X, Sparkles, Brain,
-  Lightbulb, AlertTriangle, ThumbsUp, ChevronLeft, ChevronRight,
-  Send, Eye, RefreshCw, Zap, Package
+  Lightbulb, AlertTriangle, ChevronLeft, ChevronRight,
+  Send, Eye, RefreshCw, Zap, Package, CheckCircle2, Wand2
 } from 'lucide-react';
 import reviewService from '../services/reviewService';
 import responseService from '../services/responseService';
 import storeService from '../services/storeService';
+import inferenceService from '../services/inferenceService';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './ReviewFeedPage.css';
 
 const SENTIMENT_MAP = {
@@ -35,21 +37,24 @@ function StarRating({ rating = 5 }) {
 }
 
 export default function ReviewFeedPage() {
-  const [allReviews, setAllReviews] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const queryClient = useAppQueryClient();
+  const [mutationError, setMutationError] = useState('');
   const [seeding, setSeeding] = useState(false);
   const [selectedReview, setSelectedReview] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [responseText, setResponseText] = useState('');
   const [sendingResponse, setSendingResponse] = useState(false);
+  const [generatingAiReply, setGeneratingAiReply] = useState(false);
+  const [showFeedbackForm, setShowFeedbackForm] = useState(false);
+  const [correctedOverall, setCorrectedOverall] = useState('NEU');
+  const [feedbackNotes, setFeedbackNotes] = useState('');
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState('');
   const [approvingId, setApprovingId] = useState(null);
   const [responseHistory, setResponseHistory] = useState([]);
-  const [responseTemplates, setResponseTemplates] = useState([]);
 
   // Stores list for multi-shop filtering
   const [searchParams] = useSearchParams();
-  const [storesList, setStoresList] = useState([]);
   const [storeId, setStoreId] = useState(() => searchParams.get('storeId') || '');
 
   // Filters
@@ -74,51 +79,19 @@ export default function ReviewFeedPage() {
   // Product filter state
   const [selectedProductName, setSelectedProductName] = useState('');
 
-  useEffect(() => {
-    loadStores();
-    loadTemplates();
-  }, []);
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 100 }),
+  });
 
-  async function loadTemplates() {
-    try {
-      const res = await responseService.getTemplates({ pageSize: 50 });
-      const raw = Array.isArray(res?.items) ? res.items : [];
-      setResponseTemplates(raw.map((t) => ({
-        ...t,
-        targetRating: t.targetRating ?? t.target_rating ?? null,
-        targetSentiment: t.targetSentiment ?? t.target_sentiment ?? null,
-        contentTemplate: t.contentTemplate ?? t.content_template ?? '',
-      })));
-    } catch {
-      setResponseTemplates([]);
-    }
-  }
+  const templatesQuery = useAppQuery({
+    queryKey: ['templates'],
+    queryFn: () => responseService.getTemplates({ pageSize: 50 }).catch(() => ({ items: [] })),
+  });
 
-  useEffect(() => {
-    loadReviews();
-  }, [storeId, rating, sentiment, includeMixed, status, search]);
-
-  async function loadStores() {
-    try {
-      const res = await storeService.getStores({ pageSize: 100 });
-      const dbStores = res?.items || [];
-      setStoresList(
-        dbStores.map((s) => ({
-          id: s.id,
-          storeName: s.storeName ?? s.store_name ?? 'Cửa hàng API',
-          platformName: s.platformName ?? s.platform_name ?? 'API',
-        }))
-      );
-    } catch (err) {
-      console.error('Lỗi khi tải danh sách cửa hàng:', err);
-      setStoresList([]);
-    }
-  }
-
-  async function loadReviews() {
-    setLoading(true);
-    setLoadError('');
-    try {
+  const reviewsQuery = useAppQuery({
+    queryKey: ['reviews', { storeId, rating, sentiment, includeMixed, status, search }],
+    queryFn: async () => {
       const baseParams = {
         pageSize: 100,
         storeId: storeId || undefined,
@@ -143,25 +116,51 @@ export default function ReviewFeedPage() {
           if (r?.items?.length) rawItems.push(...r.items);
         });
       }
+      return rawItems.map(normalizeReviewDto);
+    },
+  });
 
-      setAllReviews(rawItems.map(normalizeReviewDto));
-    } catch (e) {
-      console.error('Error fetching reviews from DB:', e);
-      setLoadError(e?.message || 'Không thể tải danh sách đánh giá từ máy chủ.');
-      setAllReviews([]);
-    } finally {
-      setLoading(false);
-    }
+  const storesList = useMemo(
+    () => (storesQuery.data?.items || []).map((s) => ({
+      id: s.id,
+      storeName: s.storeName ?? s.store_name ?? 'Cửa hàng API',
+      platformName: s.platformName ?? s.platform_name ?? 'API',
+    })),
+    [storesQuery.data]
+  );
+
+  const responseTemplates = useMemo(() => {
+    const raw = Array.isArray(templatesQuery.data?.items) ? templatesQuery.data.items : [];
+    return raw.map((t) => ({
+      ...t,
+      targetRating: t.targetRating ?? t.target_rating ?? null,
+      targetSentiment: t.targetSentiment ?? t.target_sentiment ?? null,
+      contentTemplate: t.contentTemplate ?? t.content_template ?? '',
+    }));
+  }, [templatesQuery.data]);
+
+  const allReviews = useMemo(() => reviewsQuery.data ?? [], [reviewsQuery.data]);
+  const loading = reviewsQuery.isLoading;
+  const loadError = mutationError || (reviewsQuery.error ? (reviewsQuery.error?.message || 'Không thể tải danh sách đánh giá từ máy chủ.') : '');
+
+  async function loadReviews() {
+    setMutationError('');
+    await queryClient.invalidateQueries({ queryKey: ['reviews'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
   }
 
   async function handleSeedMockData() {
     try {
       setSeeding(true);
+      setMutationError('');
       await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
-      await loadStores();
-      await loadReviews();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['stores'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviews'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
     } catch (err) {
-      setLoadError('Không thể khởi tạo dữ liệu mẫu: ' + (err?.message || 'Lỗi máy chủ'));
+      setMutationError('Không thể khởi tạo dữ liệu mẫu: ' + (err?.message || 'Lỗi máy chủ'));
     } finally {
       setSeeding(false);
     }
@@ -230,6 +229,10 @@ export default function ReviewFeedPage() {
 
       const finalDetail = normalizeReviewDto(detail || target);
       setSelectedReview(finalDetail);
+      setShowFeedbackForm(false);
+      setFeedbackMessage('');
+      setFeedbackNotes('');
+      setCorrectedOverall(finalDetail?.aiAnalysis?.overallSentiment || finalDetail?.overallSentiment || 'NEU');
       setResponseHistory(normalizeResponseHistory(history));
 
       let autoResponse = finalDetail?.aiAnalysis?.suggestedSellerResponse || '';
@@ -293,6 +296,60 @@ export default function ReviewFeedPage() {
       alert('Gửi phản hồi thất bại: ' + err.message);
     } finally {
       setSendingResponse(false);
+    }
+  }
+
+  async function handleGenerateAiReply() {
+    if (!selectedReview) return;
+    try {
+      setGeneratingAiReply(true);
+      const res = await inferenceService.generateReply({
+        text: selectedReview.commentText,
+        rating: selectedReview.rating,
+        customer_name: getCustomerName(selectedReview),
+        product_name: selectedReview.productName || undefined,
+      });
+      const suggested = res?.insight?.suggested_seller_response
+        ?? res?.insight?.suggestedSellerResponse
+        ?? res?.suggested_seller_response
+        ?? '';
+      if (suggested) {
+        setResponseText(suggested);
+      } else {
+        alert('AI chưa tạo được gợi ý cho bình luận này.');
+      }
+    } catch (err) {
+      alert('Không thể tạo gợi ý AI: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setGeneratingAiReply(false);
+    }
+  }
+
+  async function handleSubmitLabelFeedback(e) {
+    e.preventDefault();
+    if (!selectedReview) return;
+    try {
+      setSubmittingFeedback(true);
+      setFeedbackMessage('');
+      const correctedAspects = (selectedReview.aspects || []).map((a) => ({
+        macro: a.macroCategory || 'OTHERS',
+        micro: a.microAspect,
+        sentiment: a.sentiment || 'NEU',
+      }));
+      await inferenceService.submitFeedback({
+        review_id: selectedReview.id,
+        review_text: selectedReview.commentText,
+        predicted_overall: selectedReview.aiAnalysis?.overallSentiment || selectedReview.overallSentiment || null,
+        corrected_overall: correctedOverall,
+        corrected_aspects: correctedAspects,
+        notes: feedbackNotes.trim() || null,
+      });
+      setFeedbackMessage('Đã lưu nhãn hiệu đính phục vụ Active Learning!');
+      setShowFeedbackForm(false);
+    } catch (err) {
+      alert('Lưu hiệu đính thất bại: ' + (err?.message || 'Dữ liệu không hợp lệ'));
+    } finally {
+      setSubmittingFeedback(false);
     }
   }
 
@@ -723,12 +780,69 @@ export default function ReviewFeedPage() {
                 </div>
               )}
 
+              {/* Active Learning Feedback (REQ-SYS-02) */}
+              <div style={{ marginTop: 8, marginBottom: 12, padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: '#334155' }}>Active Learning (Hiệu đính AI)</span>
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={() => setShowFeedbackForm((v) => !v)}
+                  >
+                    {showFeedbackForm ? 'Thu gọn' : 'Hiệu đính nhãn AI'}
+                  </button>
+                </div>
+                {feedbackMessage && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: '#15803d', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <CheckCircle2 size={14} /> {feedbackMessage}
+                  </div>
+                )}
+                {showFeedbackForm && (
+                  <form onSubmit={handleSubmitLabelFeedback} style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <label style={{ fontSize: 12, color: '#475569' }}>Nhãn đúng:</label>
+                      <select
+                        className="input"
+                        value={correctedOverall}
+                        onChange={(e) => setCorrectedOverall(e.target.value)}
+                        style={{ flex: 1 }}
+                      >
+                        <option value="POS">Tích cực (POS)</option>
+                        <option value="NEU">Trung tính (NEU)</option>
+                        <option value="NEG">Tiêu cực (NEG)</option>
+                        <option value="MIXED">Hỗn hợp (MIXED)</option>
+                      </select>
+                    </div>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Ghi chú lý do hiệu đính (tùy chọn)..."
+                      value={feedbackNotes}
+                      onChange={(e) => setFeedbackNotes(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn--primary btn--sm" disabled={submittingFeedback}>
+                      {submittingFeedback ? 'Đang gửi...' : 'Gửi nhãn hiệu đính'}
+                    </button>
+                  </form>
+                )}
+              </div>
+
               {/* Response Form */}
               <div className="response-section">
-                <h4 className="response-section__title">
-                  <Send size={14} style={{ display: 'inline', marginRight: 6 }} />
-                  Gửi Phản hồi cho Khách hàng
-                </h4>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8 }}>
+                  <h4 className="response-section__title" style={{ margin: 0 }}>
+                    <Send size={14} style={{ display: 'inline', marginRight: 6 }} />
+                    Gửi Phản hồi cho Khách hàng
+                  </h4>
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={handleGenerateAiReply}
+                    disabled={generatingAiReply}
+                  >
+                    <Wand2 size={13} /> {generatingAiReply ? 'Đang tạo...' : 'Gợi ý trả lời AI (LLM)'}
+                  </button>
+                </div>
                 <form onSubmit={handleSendResponse}>
                   <textarea
                     className="response-section__textarea"

@@ -1,10 +1,11 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Users, Store, Search, ShieldAlert, Crown, X, Eye, BarChart3, Database, AlertCircle
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import customerService from '../services/customerService';
 import storeService from '../services/storeService';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './CustomersPage.css';
 
 const RISK_BADGE = {
@@ -36,15 +37,12 @@ function normalizeCustomer(c) {
 
 export default function CustomersPage() {
   const navigate = useNavigate();
+  const queryClient = useAppQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [stores, setStores] = useState([]);
   const [selectedStoreId, setSelectedStoreId] = useState(() => searchParams.get('store') || '');
-  const [customers, setCustomers] = useState([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [riskFilter, setRiskFilter] = useState(() => searchParams.get('risk') || '');
@@ -52,50 +50,40 @@ export default function CustomersPage() {
   const [pageSize] = useState(20);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
 
-  const loadStores = useCallback(async () => {
-    try {
-      const res = await storeService.getStores({ pageSize: 100 });
-      const items = (res?.items || []).map((s) => ({
-        id: s.id,
-        storeName: s.storeName ?? s.store_name ?? 'Gian hàng',
-        platformName: s.platformName ?? s.platform_name ?? 'Sàn TMĐT',
-      }));
-      setStores(items);
-    } catch {
-      // ignore store list failure; main customer fetch handles error banner
-    }
-  }, []);
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 100 }),
+  });
 
-  const loadCustomers = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const res = await customerService.getCustomers({
-        page,
-        pageSize,
-        riskLevel: riskFilter || undefined,
-        search: search.trim() || undefined,
-        storeId: selectedStoreId || undefined,
-      });
-      const items = (res?.items || []).map(normalizeCustomer);
-      setCustomers(items);
-      setTotalCount(res?.totalCount ?? res?.total_count ?? items.length);
-    } catch (err) {
-      setError(err?.message || 'Không thể tải danh sách khách hàng từ máy chủ.');
-      setCustomers([]);
-      setTotalCount(0);
-    } finally {
-      setLoading(false);
-    }
-  }, [page, pageSize, riskFilter, search, selectedStoreId]);
+  const customersQuery = useAppQuery({
+    queryKey: ['customers', { page, pageSize, riskFilter, search: search.trim(), selectedStoreId }],
+    queryFn: () => customerService.getCustomers({
+      page,
+      pageSize,
+      riskLevel: riskFilter || undefined,
+      search: search.trim() || undefined,
+      storeId: selectedStoreId || undefined,
+    }),
+  });
 
-  useEffect(() => {
-    loadStores();
-  }, [loadStores]);
+  const stores = useMemo(() => (storesQuery.data?.items || []).map((s) => ({
+    id: s.id,
+    storeName: s.storeName ?? s.store_name ?? 'Gian hàng',
+    platformName: s.platformName ?? s.platform_name ?? 'Sàn TMĐT',
+  })), [storesQuery.data]);
 
-  useEffect(() => {
-    loadCustomers();
-  }, [loadCustomers]);
+  const customers = useMemo(
+    () => (customersQuery.data?.items || []).map(normalizeCustomer),
+    [customersQuery.data]
+  );
+  const totalCount = customersQuery.data?.totalCount ?? customersQuery.data?.total_count ?? customers.length;
+  const loading = customersQuery.isLoading;
+  const error = actionError || customersQuery.error?.message || '';
+
+  async function loadCustomers() {
+    setActionError('');
+    await queryClient.invalidateQueries({ queryKey: ['customers'] });
+  }
 
   function updateQueryParams(nextValues) {
     setSearchParams((prev) => {
@@ -111,10 +99,15 @@ export default function CustomersPage() {
   async function handleSeedSampleCatalog() {
     try {
       setSeeding(true);
+      setActionError('');
       await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
-      await Promise.all([loadStores(), loadCustomers()]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['stores'] }),
+        queryClient.invalidateQueries({ queryKey: ['customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
     } catch (err) {
-      setError('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
+      setActionError('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
     } finally {
       setSeeding(false);
     }
@@ -123,14 +116,18 @@ export default function CustomersPage() {
   async function handleRiskChange(id, newRisk, e) {
     if (e) e.stopPropagation();
     try {
+      setActionError('');
       const updated = await customerService.updateRiskLevel(id, newRisk);
       const normalizedRisk = updated?.riskLevel ?? updated?.risk_level ?? newRisk;
-      setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, riskLevel: normalizedRisk } : c)));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
       if (selectedCustomer?.id === id) {
         setSelectedCustomer((prev) => (prev ? { ...prev, riskLevel: normalizedRisk } : null));
       }
     } catch (err) {
-      setError('Lỗi cập nhật mức rủi ro: ' + (err?.message || 'Dữ liệu không hợp lệ'));
+      setActionError('Lỗi cập nhật mức rủi ro: ' + (err?.message || 'Dữ liệu không hợp lệ'));
     }
   }
 

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Building2, Plus, RefreshCw, X, AlertCircle, Pencil, CheckCircle2, XCircle } from 'lucide-react';
 import tenantService from '../services/tenantService';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './UsersPage.css';
 
 const PLAN_TIERS = ['FREE', 'PRO', 'ENTERPRISE'];
@@ -18,9 +19,8 @@ function mapTenantDto(t) {
 }
 
 export default function TenantsPage() {
-  const [tenants, setTenants] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState('');
+  const queryClient = useAppQueryClient();
+  const [mutationError, setMutationError] = useState('');
 
   const [showModal, setShowModal] = useState(false);
   const [editingTenant, setEditingTenant] = useState(null);
@@ -32,22 +32,28 @@ export default function TenantsPage() {
     isActive: true,
   });
 
-  useEffect(() => {
-    loadTenants();
-  }, []);
+  const tenantsQuery = useAppQuery({
+    queryKey: ['tenants'],
+    queryFn: () => tenantService.getTenants(),
+  });
+
+  const tenants = useMemo(() => {
+    const res = tenantsQuery.data;
+    const raw = Array.isArray(res) ? res : (res?.items || []);
+    return raw.map(mapTenantDto);
+  }, [tenantsQuery.data]);
+
+  const loading = tenantsQuery.isLoading;
+  const errorMessage = mutationError
+    || (tenantsQuery.error ? ('Không thể tải danh sách Tenant: ' + (tenantsQuery.error?.message || 'Lỗi máy chủ')) : '');
+
+  function setErrorMessage(msg) {
+    setMutationError(msg || '');
+  }
 
   async function loadTenants() {
-    try {
-      setLoading(true);
-      setErrorMessage('');
-      const res = await tenantService.getTenants();
-      const raw = Array.isArray(res) ? res : (res?.items || []);
-      setTenants(raw.map(mapTenantDto));
-    } catch (err) {
-      setErrorMessage('Không thể tải danh sách Tenant: ' + (err?.message || 'Lỗi máy chủ'));
-    } finally {
-      setLoading(false);
-    }
+    setMutationError('');
+    await queryClient.invalidateQueries({ queryKey: ['tenants'] });
   }
 
   function openCreateModal() {
@@ -73,22 +79,20 @@ export default function TenantsPage() {
     try {
       setSubmitting(true);
       if (editingTenant) {
-        const updated = await tenantService.updateTenant(editingTenant.id, {
+        await tenantService.updateTenant(editingTenant.id, {
           name: formData.name.trim(),
           plan_tier: formData.planTier,
           quota_per_month: parseInt(formData.quotaPerMonth, 10) || 5000,
           is_active: Boolean(formData.isActive),
         });
-        const mapped = mapTenantDto(updated);
-        setTenants((prev) => prev.map((t) => (t.id === editingTenant.id ? mapped : t)));
       } else {
-        const created = await tenantService.createTenant({
+        await tenantService.createTenant({
           name: formData.name.trim(),
           plan_tier: formData.planTier,
           quota_per_month: parseInt(formData.quotaPerMonth, 10) || 5000,
         });
-        setTenants((prev) => [mapTenantDto(created), ...prev]);
       }
+      await queryClient.invalidateQueries({ queryKey: ['tenants'] });
       setShowModal(false);
       setEditingTenant(null);
     } catch (err) {
@@ -101,11 +105,10 @@ export default function TenantsPage() {
   async function handleToggleActive(tenant) {
     setErrorMessage('');
     try {
-      const updated = await tenantService.updateTenant(tenant.id, {
+      await tenantService.updateTenant(tenant.id, {
         is_active: !tenant.isActive,
       });
-      const mapped = mapTenantDto(updated);
-      setTenants((prev) => prev.map((t) => (t.id === tenant.id ? mapped : t)));
+      await queryClient.invalidateQueries({ queryKey: ['tenants'] });
     } catch (err) {
       setErrorMessage('Không thể đổi trạng thái Tenant: ' + (err?.message || 'Lỗi máy chủ'));
     }

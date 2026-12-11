@@ -1,6 +1,5 @@
 import { NavLink, useNavigate, Link } from 'react-router-dom';
 import {
-  BarChart2,
   Building2,
   FileText,
   Headphones,
@@ -11,6 +10,7 @@ import {
   Package,
   Settings,
   Shield,
+  ShieldCheck,
   Sparkles,
   Users,
 } from 'lucide-react';
@@ -108,6 +108,14 @@ export default function Sidebar() {
             >
               <Shield size={16} strokeWidth={1.7} />
               <span className="sidebar-nav-label">Quản lý User</span>
+            </NavLink>
+            <NavLink
+              to="/audit-logs"
+              className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
+              title="Nhật ký Hệ thống"
+            >
+              <ShieldCheck size={16} strokeWidth={1.7} />
+              <span className="sidebar-nav-label">Nhật ký Hệ thống</span>
             </NavLink>
             {isSuperAdmin && (
               <NavLink

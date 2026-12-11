@@ -14,6 +14,7 @@
   "dependencies": {
     "@microsoft/signalr": "^11.0.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@tanstack/react-query": "^5.108.7",
     "lucide-react": "^1.33.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

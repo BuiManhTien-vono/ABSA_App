@@ -1,16 +1,54 @@
-import { useState } from 'react';
-import { Download, FileSpreadsheet, Sparkles, UploadCloud, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Download, Sparkles, UploadCloud, X } from 'lucide-react';
 import inferenceService from '../services/inferenceService';
-import { getAspectLabel, getMacroLabel } from '../utils/aspectMapper';
+import { getAspectLabel } from '../utils/aspectMapper';
 import './ExcelUploadModal.css';
 
 export default function ExcelUploadModal({ isOpen, onClose, onSuccess }) {
   const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [useAsyncQueue, setUseAsyncQueue] = useState(false);
+  const [batchProgress, setBatchProgress] = useState(null);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
+  const pollTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) window.clearTimeout(pollTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen) return null;
+
+  const stopPolling = () => {
+    if (pollTimerRef.current) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  const pollBatchJob = async (batchId) => {
+    try {
+      const job = await inferenceService.getBatchJobStatus(batchId);
+      setBatchProgress(job);
+      if (job?.status === 'COMPLETED') {
+        setResult(job);
+        setLoading(false);
+        if (onSuccess) onSuccess(job);
+        return;
+      }
+      if (job?.status === 'FAILED') {
+        setError('Tác vụ xử lý hàng đợi thất bại.');
+        setLoading(false);
+        return;
+      }
+      pollTimerRef.current = window.setTimeout(() => pollBatchJob(batchId), 1500);
+    } catch (err) {
+      setError(err?.message || 'Không thể kiểm tra tiến độ hàng đợi.');
+      setLoading(false);
+    }
+  };
 
   const handleFileSelect = async (file) => {
     if (!file) return;
@@ -21,18 +59,26 @@ export default function ExcelUploadModal({ isOpen, onClose, onSuccess }) {
       return;
     }
 
+    stopPolling();
     setError(null);
+    setBatchProgress(null);
     setLoading(true);
 
     try {
-      const response = await inferenceService.uploadExcel(file, true);
+      const response = await inferenceService.uploadExcel(file, true, { async: useAsyncQueue });
+      const status = String(response?.status || '').toUpperCase();
+      if (response?.batch_id && (status === 'QUEUED' || status === 'PROCESSING')) {
+        setBatchProgress(response);
+        pollBatchJob(response.batch_id);
+        return;
+      }
       setResult(response);
+      setLoading(false);
       if (onSuccess) onSuccess(response);
     } catch (err) {
       console.error('Lỗi phân tích Excel:', err);
       const detail = err?.message || err.response?.data?.detail || 'Không thể đọc và phân tích file Excel. Vui lòng kiểm tra định dạng.';
       setError(detail);
-    } finally {
       setLoading(false);
     }
   };
@@ -104,7 +150,9 @@ export default function ExcelUploadModal({ isOpen, onClose, onSuccess }) {
             <div className="excel-progress-container">
               <div className="excel-spinner" />
               <h4 style={{ margin: '0 0 6px 0', color: '#1e293b', fontSize: '1.05rem' }}>
-                Đang nạp AI & phân tích dữ liệu...
+                {batchProgress
+                  ? `Đang xử lý hàng đợi AI: ${batchProgress.processed_rows ?? 0} / ${batchProgress.total_rows ?? 0} dòng`
+                  : 'Đang nạp AI & phân tích dữ liệu...'}
               </h4>
               <p style={{ color: '#64748b', fontSize: '0.85rem' }}>
                 Mô hình ViSoBERT đang nhận diện cảm xúc & trích xuất khía cạnh.<br/>
@@ -263,7 +311,15 @@ export default function ExcelUploadModal({ isOpen, onClose, onSuccess }) {
                 <h4>Kéo & thả file Excel vào đây, hoặc bấm để chọn file</h4>
                 <p>Hỗ trợ định dạng: .xlsx, .xls, .csv (Tự động giới hạn tối đa 50 bình luận)</p>
 
-                <div className="excel-actions-row" onClick={(e) => e.stopPropagation()}>
+                <div className="excel-actions-row" onClick={(e) => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#334155', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={useAsyncQueue}
+                      onChange={(e) => setUseAsyncQueue(e.target.checked)}
+                    />
+                    Xử lý nền qua hàng đợi (Async Queue cho file lớn &gt; 50 dòng)
+                  </label>
                   <button
                     className="excel-download-sample-btn"
                     type="button"

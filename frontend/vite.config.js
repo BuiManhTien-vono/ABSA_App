@@ -21,6 +21,10 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
+      '/health': {
+        target: 'http://localhost:5058',
+        changeOrigin: true,
+      },
     },
   },
   test: {

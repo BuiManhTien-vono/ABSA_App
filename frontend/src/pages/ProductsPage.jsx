@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import storeService from '../services/storeService';
 import productService from '../services/productService';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 
 const PLATFORM_STYLE = {
   SHOPEE: { name: 'Shopee Việt Nam', slug: 'shopee', icon: '🛒', color: '#ee4d2d' },
@@ -44,48 +45,50 @@ function normalizeProduct(p) {
 
 export default function ProductsPage() {
   const navigate = useNavigate();
+  const queryClient = useAppQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchQuery = (searchParams.get('search') || '').trim();
 
-  const [stores, setStores] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [localSearch, setLocalSearch] = useState(searchQuery);
 
   useEffect(() => {
     setLocalSearch(searchQuery);
   }, [searchQuery]);
 
-  async function loadData(query = searchQuery) {
-    try {
-      setLoading(true);
-      setError('');
-      const [sRes, pRes] = await Promise.all([
-        storeService.getStores({ pageSize: 100 }),
-        productService.getProducts({ page: 1, pageSize: 100, search: query || undefined }),
-      ]);
-      setStores((sRes?.items || []).map(normalizeStore));
-      setProducts((pRes?.items || []).map(normalizeProduct));
-    } catch (err) {
-      setError(err?.message || 'Không thể tải danh sách sản phẩm từ máy chủ.');
-    } finally {
-      setLoading(false);
-    }
-  }
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 100 }),
+  });
 
-  useEffect(() => {
-    loadData(searchQuery);
-  }, [searchQuery]);
+  const productsQuery = useAppQuery({
+    queryKey: ['products', searchQuery],
+    queryFn: () => productService.getProducts({ page: 1, pageSize: 100, search: searchQuery || undefined }),
+  });
+
+  const stores = useMemo(() => (storesQuery.data?.items || []).map(normalizeStore), [storesQuery.data]);
+  const products = useMemo(() => (productsQuery.data?.items || []).map(normalizeProduct), [productsQuery.data]);
+  const loading = storesQuery.isLoading || productsQuery.isLoading;
+  const error = actionError || (storesQuery.error || productsQuery.error)?.message || '';
+
+  async function loadData() {
+    setActionError('');
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['stores'] }),
+      queryClient.invalidateQueries({ queryKey: ['products'] }),
+    ]);
+  }
 
   async function handleSeedSampleCatalog() {
     try {
       setSeeding(true);
+      setActionError('');
       await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
-      await loadData(searchQuery);
+      await loadData();
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     } catch (err) {
-      setError('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
+      setActionError('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
     } finally {
       setSeeding(false);
     }

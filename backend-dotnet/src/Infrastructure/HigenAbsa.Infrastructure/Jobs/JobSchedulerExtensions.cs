@@ -43,7 +43,7 @@ public static class JobSchedulerExtensions
                 q.UsePersistentStore(store =>
                 {
                     store.ConfigureStore(o => o.StoreJobDataAsStrings = true);
-                    store.UseSqlServer(connectionString);
+                    store.UseSqlServer(Microsoft.Data.SqlClient.SqlClientFactory.Instance, connectionString);
                     if (options.Clustered) store.UseClustering(_ => { });
                 });
             }
