@@ -30,6 +30,8 @@ public interface IAuthService
     Task<bool> DeleteUserAsync(Guid id);
 
     Task<bool> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword);
+    Task<List<ActiveSessionDto>> GetActiveSessionsAsync(Guid userId, string? currentRefreshToken = null);
+    Task<bool> RevokeSessionAsync(Guid userId, Guid sessionId, string ipAddress);
 }
 
 public class AuthService : IAuthService
@@ -423,6 +425,40 @@ public class AuthService : IAuthService
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
         user.MarkUpdated();
+        await _dbContext.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<List<ActiveSessionDto>> GetActiveSessionsAsync(Guid userId, string? currentRefreshToken = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var tokens = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.UserId == userId && !t.IsRevoked && t.ExpiresAt > now)
+            .OrderByDescending(t => t.CreatedAt)
+            .ToListAsync();
+
+        return tokens.Select(t => new ActiveSessionDto
+        {
+            Id = t.Id,
+            CreatedByIp = t.CreatedByIp,
+            CreatedAt = t.CreatedAt,
+            ExpiresAt = t.ExpiresAt,
+            IsCurrent = !string.IsNullOrWhiteSpace(currentRefreshToken) && t.Token == currentRefreshToken
+        }).ToList();
+    }
+
+    public async Task<bool> RevokeSessionAsync(Guid userId, Guid sessionId, string ipAddress)
+    {
+        var token = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.Id == sessionId && t.UserId == userId && !t.IsRevoked);
+        if (token == null) return false;
+
+        token.IsRevoked = true;
+        token.RevokedAt = DateTimeOffset.UtcNow;
+        token.RevokedByIp = ipAddress;
         await _dbContext.SaveChangesAsync();
         return true;
     }

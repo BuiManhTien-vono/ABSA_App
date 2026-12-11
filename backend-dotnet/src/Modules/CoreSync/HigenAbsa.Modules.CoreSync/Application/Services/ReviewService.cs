@@ -64,38 +64,9 @@ public class ReviewService(CoreSyncDbContext db, IInferenceLookupContract infere
 
         if (!string.IsNullOrWhiteSpace(sentiment))
         {
-            var normalizedSentiment = sentiment.Trim().ToUpperInvariant();
-            var allReviews = await query.OrderByDescending(r => r.ReviewCreatedAt).ToListAsync();
-            var allAnalyses = await inferenceLookup.GetAnalysesByReviewIdsAsync(allReviews.Select(r => r.Id));
-            var filteredItems = new List<ReviewListDto>();
-            foreach (var r in allReviews)
-            {
-                allAnalyses.TryGetValue(r.Id, out var analysis);
-                var overall = analysis?.OverallSentiment?.ToUpperInvariant();
-                bool matches = includeMixed && normalizedSentiment == "NEG"
-                    ? (overall == "NEG" || overall == "MIXED")
-                    : overall == normalizedSentiment;
-                if (matches)
-                {
-                    filteredItems.Add(new ReviewListDto
-                    {
-                        Id = r.Id,
-                        PlatformReviewId = r.PlatformReviewId,
-                        Rating = r.Rating,
-                        CommentText = r.CommentText,
-                        Status = r.Status,
-                        ReviewCreatedAt = r.ReviewCreatedAt,
-                        OverallSentiment = analysis?.OverallSentiment,
-                        SentimentScore = analysis?.Confidence,
-                        StoreName = r.Store?.StoreName,
-                        ProductName = r.Product?.Name,
-                        CustomerName = r.Customer?.DisplayName
-                    });
-                }
-            }
-            int totalFiltered = filteredItems.Count;
-            var pagedItems = filteredItems.Skip((page - 1) * pageSize).Take(pageSize).ToList();
-            return new PagedResult<ReviewListDto>(pagedItems, totalFiltered, page, pageSize);
+            // P1-BE-03: Module Inference trả về danh sách ReviewId khớp sentiment (SQL), CoreSync lọc + đếm + phân trang trong SQL.
+            var matchingIds = await inferenceLookup.GetReviewIdsBySentimentAsync(sentiment, includeMixed);
+            query = query.Where(r => matchingIds.Contains(r.Id));
         }
 
         int totalCount = await query.CountAsync();
@@ -139,7 +110,11 @@ public class ReviewService(CoreSyncDbContext db, IInferenceLookupContract infere
 
         if (review == null) return null;
 
-        var analysis = await inferenceLookup.GetAnalysisByReviewIdAsync(id);
+        // REQ-REM-03: lấy chi tiết AI thật (Id, ProcessedAt, Aspects, Keywords) thay vì tạo giả.
+        var detail = await inferenceLookup.GetDetailByReviewIdAsync(id);
+        var analysis = detail == null ? await inferenceLookup.GetAnalysisByReviewIdAsync(id) : null;
+        var overallSentiment = detail?.OverallSentiment ?? analysis?.OverallSentiment;
+        var confidence = detail?.Confidence ?? analysis?.Confidence;
 
         return new ReviewDetailDto
         {
@@ -158,17 +133,50 @@ public class ReviewService(CoreSyncDbContext db, IInferenceLookupContract infere
             StoreName = review.Store?.StoreName,
             ProductName = review.Product?.Name,
             CustomerName = review.Customer?.DisplayName,
-            OverallSentiment = analysis?.OverallSentiment,
-            SentimentScore = analysis?.Confidence,
-            AiAnalysis = analysis == null ? null : new ReviewAIAnalysisDto
+            OverallSentiment = overallSentiment,
+            SentimentScore = confidence,
+            IsSpam = detail?.IsSpam ?? false,
+            AiAnalysis = detail != null
+                ? new ReviewAIAnalysisDto
+                {
+                    Id = detail.AnalysisId,
+                    OverallSentiment = detail.OverallSentiment,
+                    SentimentScore = detail.Confidence,
+                    IsSpam = detail.IsSpam,
+                    IsIntentQa = detail.IsIntentQa,
+                    CustomerInsight = detail.CustomerInsight,
+                    RootCause = detail.RootCause,
+                    BusinessRecommendation = detail.BusinessRecommendation,
+                    SuggestedSellerResponse = detail.SuggestedResponse,
+                    ModelVersion = detail.ModelVersion,
+                    ProcessedAt = detail.ProcessedAt
+                }
+                : analysis == null ? null : new ReviewAIAnalysisDto
+                {
+                    Id = Guid.Empty,
+                    OverallSentiment = analysis.OverallSentiment,
+                    SentimentScore = analysis.Confidence,
+                    RootCause = analysis.RootCause,
+                    SuggestedSellerResponse = analysis.SuggestedResponse,
+                    ProcessedAt = review.SyncedAt
+                },
+            Aspects = detail?.Aspects.Select(a => new ReviewAspectDto
             {
-                Id = Guid.NewGuid(),
-                OverallSentiment = analysis.OverallSentiment,
-                SentimentScore = analysis.Confidence,
-                RootCause = analysis.RootCause,
-                SuggestedSellerResponse = analysis.SuggestedResponse,
-                ProcessedAt = DateTimeOffset.UtcNow
-            }
+                Id = a.Id,
+                MacroCategory = a.MacroCategory,
+                MicroAspect = a.MicroAspect,
+                Sentiment = a.Sentiment,
+                AspectScore = a.AspectScore,
+                SentimentScore = a.SentimentScore,
+                EvidenceText = a.EvidenceText,
+                OverrideReason = a.OverrideReason
+            }).ToList() ?? [],
+            Keywords = detail?.Keywords.Select(k => new ReviewKeywordDto
+            {
+                Id = k.Id,
+                Keyword = k.Keyword,
+                Weight = k.Weight
+            }).ToList() ?? []
         };
     }
 

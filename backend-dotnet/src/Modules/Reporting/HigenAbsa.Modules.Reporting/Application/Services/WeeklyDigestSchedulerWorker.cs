@@ -102,8 +102,18 @@ public sealed class WeeklyDigestSchedulerWorker(
             var exportService = scope.ServiceProvider.GetRequiredService<IBiReportExportService>();
             var emailSender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
             var userLookup = scope.ServiceProvider.GetService<IUserLookupContract>();
+            var tenantSettings = scope.ServiceProvider.GetService<ITenantSettingsContract>();
 
-            var recipients = new HashSet<string>(configuredRecipients, StringComparer.OrdinalIgnoreCase);
+            var tenantCfg = tenantSettings != null
+                ? await tenantSettings.GetWeeklyDigestConfigAsync(tenantId, ct)
+                : null;
+            if (tenantCfg?.Enabled == false)
+                continue;
+
+            var tenantRecipients = tenantCfg?.RecipientEmails is { Count: > 0 }
+                ? tenantCfg.RecipientEmails.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e.Trim())
+                : configuredRecipients;
+            var recipients = new HashSet<string>(tenantRecipients, StringComparer.OrdinalIgnoreCase);
             if (userLookup != null)
             {
                 var subscribers = await userLookup.GetActiveUsersByRolesAsync(["ADMIN", "STORE_MANAGER", "MANAGER"], ct);

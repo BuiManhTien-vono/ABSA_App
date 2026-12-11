@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using HigenAbsa.Modules.Engagement.Application.DTOs;
+using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Tenancy;
 using Microsoft.Extensions.Logging;
 
 namespace HigenAbsa.Modules.Engagement.Application.Services;
@@ -18,35 +20,53 @@ public interface IExternalAlertClient
 public sealed class ExternalAlertWebhookClient(
     HttpClient httpClient,
     AlertingOptions options,
-    ILogger<ExternalAlertWebhookClient> logger) : IExternalAlertClient
+    ILogger<ExternalAlertWebhookClient> logger,
+    ITenantSettingsContract? tenantSettings = null,
+    ITenantProvider? tenantProvider = null) : IExternalAlertClient
 {
     public async Task SendAlertAsync(NotificationDto notification, CancellationToken ct = default)
     {
-        if (!string.IsNullOrWhiteSpace(options.TelegramBotToken) &&
-            !string.IsNullOrWhiteSpace(options.TelegramChatId))
+        TenantAlertingConfigDto? tenantCfg = null;
+        if (tenantSettings != null && tenantProvider != null)
         {
-            await SendTelegramAsync(notification, ct);
+            tenantCfg = await tenantSettings.GetAlertingConfigAsync(tenantProvider.CurrentTenantId, ct);
         }
 
-        if (!string.IsNullOrWhiteSpace(options.WebhookUrl))
+        var botToken = !string.IsNullOrWhiteSpace(tenantCfg?.TelegramBotToken)
+            ? tenantCfg.TelegramBotToken
+            : options.TelegramBotToken;
+        var chatId = !string.IsNullOrWhiteSpace(tenantCfg?.TelegramChatId)
+            ? tenantCfg.TelegramChatId
+            : options.TelegramChatId;
+        var webhookUrl = !string.IsNullOrWhiteSpace(tenantCfg?.WebhookUrl)
+            ? tenantCfg.WebhookUrl
+            : options.WebhookUrl;
+
+        if (!string.IsNullOrWhiteSpace(botToken) &&
+            !string.IsNullOrWhiteSpace(chatId))
         {
-            await SendGenericWebhookAsync(notification, ct);
+            await SendTelegramAsync(notification, botToken, chatId, ct);
+        }
+
+        if (!string.IsNullOrWhiteSpace(webhookUrl))
+        {
+            await SendGenericWebhookAsync(notification, webhookUrl, ct);
         }
     }
 
-    private async Task SendTelegramAsync(NotificationDto notification, CancellationToken ct)
+    private async Task SendTelegramAsync(NotificationDto notification, string botToken, string chatId, CancellationToken ct)
     {
         try
         {
             var baseUrl = string.IsNullOrWhiteSpace(options.TelegramApiBaseUrl)
                 ? "https://api.telegram.org"
                 : options.TelegramApiBaseUrl.TrimEnd('/');
-            var endpoint = $"{baseUrl}/bot{options.TelegramBotToken!.Trim()}/sendMessage";
+            var endpoint = $"{baseUrl}/bot{botToken.Trim()}/sendMessage";
 
             var text = $"[{notification.Severity}] {notification.Title}\n{notification.Message}";
             var payload = new
             {
-                chat_id = options.TelegramChatId!.Trim(),
+                chat_id = chatId.Trim(),
                 text
             };
 
@@ -76,7 +96,7 @@ public sealed class ExternalAlertWebhookClient(
         }
     }
 
-    private async Task SendGenericWebhookAsync(NotificationDto notification, CancellationToken ct)
+    private async Task SendGenericWebhookAsync(NotificationDto notification, string webhookUrl, CancellationToken ct)
     {
         try
         {
@@ -93,7 +113,7 @@ public sealed class ExternalAlertWebhookClient(
                 timestamp = notification.CreatedAt
             };
 
-            using var req = new HttpRequestMessage(HttpMethod.Post, options.WebhookUrl!.Trim())
+            using var req = new HttpRequestMessage(HttpMethod.Post, webhookUrl.Trim())
             {
                 Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
             };

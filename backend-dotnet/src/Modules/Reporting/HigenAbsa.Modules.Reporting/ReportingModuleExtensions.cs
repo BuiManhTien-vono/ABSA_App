@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using HigenAbsa.SharedKernel.Auditing;
 using HigenAbsa.Modules.Reporting.Application.DTOs;
 using HigenAbsa.Modules.Reporting.Application.Handlers;
 using HigenAbsa.Modules.Reporting.Application.Services;
@@ -36,6 +38,7 @@ public static class ReportingModuleExtensions
         services.AddSingleton(digestOptions);
 
         services.AddScoped<IAuditLogService, AuditLogService>();
+        services.Replace(ServiceDescriptor.Singleton<IAuditTrailSink, ReportingAuditTrailSink>());
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IBiReportExportService, BiReportExportService>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();

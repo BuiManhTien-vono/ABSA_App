@@ -15,6 +15,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
 using HigenAbsa.Infrastructure;
+using HigenAbsa.Infrastructure.Jobs;
 using HigenAbsa.Modules.CoreSync;
 using HigenAbsa.Modules.Engagement;
 using HigenAbsa.Modules.Engagement.Endpoints;
@@ -71,6 +72,7 @@ builder.Services.AddValidatorsFromAssemblies([
 builder.Services.AddHttpClient();
 builder.Services.AddSharedInfrastructure();
 builder.Services.AddDistributedMessaging(builder.Configuration, registerWebApiConsumers: true, isInferenceWorkerHost: false);
+builder.Services.AddPersistentJobScheduler(builder.Configuration);
 
 // Tự động nâng cấp IDistributedCache sang Redis nếu cấu hình ConnectionStrings:Redis
 var redisConnection = builder.Configuration.GetConnectionString("Redis");
@@ -290,7 +292,7 @@ app.UseSerilogRequestLogging();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
-    context.Response.Headers.TryAdd("X-Frame-Options", "SAMEORIGIN");
+    context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
     context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
     if (!context.Request.Path.StartsWithSegments("/swagger"))
     {
@@ -369,6 +371,12 @@ static Task WriteHealthResponse(HttpContext context, HealthReport report)
 
 app.MapHealthChecks("/api/health", new HealthCheckOptions { ResponseWriter = WriteHealthResponse });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = WriteHealthResponse
+});
+// /health: điểm kiểm tra tổng quát được Nginx proxy từ cổng Frontend (P1-FE-04 / TC-FE04-04)
+app.MapHealthChecks("/health", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready"),
     ResponseWriter = WriteHealthResponse

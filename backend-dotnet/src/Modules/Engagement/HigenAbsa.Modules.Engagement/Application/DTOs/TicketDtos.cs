@@ -86,3 +86,22 @@ public class TicketAssigneeStats
     public int ResolvedCount { get; set; }
 }
 
+public class TicketCommentDto
+{
+    public Guid Id { get; set; }
+    public Guid TicketId { get; set; }
+    public Guid AuthorUserId { get; set; }
+    public string AuthorName { get; set; } = "";
+    public string Content { get; set; } = "";
+    public bool IsInternal { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class CreateTicketCommentRequest
+{
+    [Required, MinLength(1), MaxLength(2000)]
+    public string Content { get; set; } = "";
+
+    public bool IsInternal { get; set; } = true;
+}
+

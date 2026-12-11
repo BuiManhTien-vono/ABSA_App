@@ -116,6 +116,8 @@ public class ReviewResponseItemDto
     public string ResponseText { get; set; } = "";
     public string ResponseType { get; set; } = "";
     public string Status { get; set; } = "";
+    public string? PlatformResponseId { get; set; }
+    public string? ErrorMessage { get; set; }
     public string? RespondedByName { get; set; }
     public DateTimeOffset RespondedAt { get; set; }
 }

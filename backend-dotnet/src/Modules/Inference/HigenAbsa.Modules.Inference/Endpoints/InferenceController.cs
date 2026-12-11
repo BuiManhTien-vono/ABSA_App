@@ -218,12 +218,15 @@ public class InferenceController(
     [HttpPost("/api/v1/inference/upload-excel")]
     [EnableRateLimiting("excel")]
     [ProducesResponseType(typeof(ExcelAnalysisResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ExcelBatchJobStatusDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UploadExcelReviewFile(
         IFormFile file,
         [FromQuery] bool saveToDb = true,
         [FromQuery] Guid? storeId = null,
-        [FromServices] IExcelAnalysisService excelService = null!)
+        [FromQuery] bool async = false,
+        [FromServices] IExcelAnalysisService excelService = null!,
+        CancellationToken ct = default)
     {
         if (file == null || file.Length == 0)
         {
@@ -239,6 +242,12 @@ public class InferenceController(
         try
         {
             using var stream = file.OpenReadStream();
+            if (async)
+            {
+                var queued = await excelService.EnqueueExcelStreamAsync(stream, file.FileName, storeId, ct);
+                return Accepted(queued);
+            }
+
             var result = await excelService.ProcessExcelStreamAsync(stream, file.FileName, saveToDb, storeId);
             return Ok(result);
         }
@@ -255,6 +264,20 @@ public class InferenceController(
             logger.LogError(ex, "Failed to process Excel upload: {FileName}", file.FileName);
             return StatusCode(500, new { detail = "Đã xảy ra lỗi khi xử lý file Excel." });
         }
+    }
+
+    [HttpGet("/api/v1/inference/jobs/{batchId:guid}")]
+    [ProducesResponseType(typeof(ExcelBatchJobStatusDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetExcelBatchJobStatus(
+        Guid batchId,
+        [FromServices] IExcelAnalysisService excelService,
+        CancellationToken ct = default)
+    {
+        var status = await excelService.GetBatchJobStatusAsync(batchId, ct);
+        if (status == null)
+            return NotFound(new { detail = $"Batch job '{batchId}' not found." });
+        return Ok(status);
     }
 
     [HttpGet("/api/v1/inference/excel-template")]

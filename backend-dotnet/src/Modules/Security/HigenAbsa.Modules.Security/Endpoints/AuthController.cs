@@ -170,6 +170,37 @@ public class AuthController(
         }
     }
 
+    [Authorize]
+    [HttpGet("sessions")]
+    [ProducesResponseType(typeof(List<ActiveSessionDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetActiveSessions()
+    {
+        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (userIdClaim == null || !Guid.TryParse(userIdClaim, out var userId))
+            return Unauthorized(new { detail = "Invalid user claim." });
+
+        Request.Cookies.TryGetValue(RefreshTokenCookieName, out var currentCookie);
+        var sessions = await authService.GetActiveSessionsAsync(userId, currentCookie);
+        return Ok(sessions);
+    }
+
+    [Authorize]
+    [HttpDelete("sessions/{sessionId:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RevokeSession(Guid sessionId)
+    {
+        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (userIdClaim == null || !Guid.TryParse(userIdClaim, out var userId))
+            return Unauthorized(new { detail = "Invalid user claim." });
+
+        var revoked = await authService.RevokeSessionAsync(userId, sessionId, GetClientIpAddress());
+        if (!revoked)
+            return NotFound(new { detail = "Active session not found." });
+
+        return Ok(new { revoked = true, session_id = sessionId });
+    }
+
     private CookieOptions BuildRefreshCookieOptions(DateTimeOffset? expires = null) => new()
     {
         HttpOnly = true,

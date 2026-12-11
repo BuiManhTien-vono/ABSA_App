@@ -120,6 +120,15 @@ public sealed record IngestedReviewResult(
 public interface IReviewIngestionContract
 {
     Task<IngestedReviewResult> IngestAsync(IngestReviewRequest request, CancellationToken cancellationToken = default);
+
+    async Task<List<IngestedReviewResult>> IngestManyAsync(
+        IReadOnlyList<IngestReviewRequest> requests, CancellationToken cancellationToken = default)
+    {
+        var results = new List<IngestedReviewResult>(requests.Count);
+        foreach (var req in requests)
+            results.Add(await IngestAsync(req, cancellationToken));
+        return results;
+    }
 }
 
 public sealed record InferenceSummaryContractDto(
@@ -147,7 +156,44 @@ public interface IInferenceLookupContract
 
     Task<IReadOnlyList<Guid>> GetReviewIdsByKeywordAsync(string keyword, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<Guid>>([]);
+
+    /// <summary>
+    /// P1-BE-03: Trả về danh sách ReviewId theo nhãn cảm xúc ngay trong SQL của Module Inference
+    /// (để CoreSync lọc + phân trang TRƯỚC khi tải dữ liệu thay vì tải toàn bộ bảng lên RAM).
+    /// includeMixed=true với "NEG" sẽ gộp cả MIXED. candidateReviewIds (nếu có) giới hạn phạm vi tìm.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> GetReviewIdsBySentimentAsync(
+        string sentiment, bool includeMixed = false,
+        IEnumerable<Guid>? candidateReviewIds = null,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<Guid>>([]);
+
+    /// <summary>REQ-REM-03: Chi tiết phân tích AI thật (Id, ProcessedAt, Aspects, Keywords) cho trang chi tiết Review.</summary>
+    Task<InferenceDetailContractDto?> GetDetailByReviewIdAsync(Guid reviewId, CancellationToken cancellationToken = default)
+        => Task.FromResult<InferenceDetailContractDto?>(null);
 }
+
+public sealed record InferenceAspectContractDto(
+    long Id, string MacroCategory, string MicroAspect, string Sentiment,
+    float AspectScore, float SentimentScore, string? EvidenceText, string? OverrideReason);
+
+public sealed record InferenceKeywordContractDto(long Id, string Keyword, float Weight);
+
+public sealed record InferenceDetailContractDto(
+    Guid AnalysisId,
+    Guid ReviewId,
+    string OverallSentiment,
+    float Confidence,
+    bool IsSpam,
+    bool IsIntentQa,
+    string? CustomerInsight,
+    string? RootCause,
+    string? BusinessRecommendation,
+    string? SuggestedResponse,
+    string ModelVersion,
+    DateTimeOffset ProcessedAt,
+    IReadOnlyList<InferenceAspectContractDto> Aspects,
+    IReadOnlyList<InferenceKeywordContractDto> Keywords);
 
 /// <summary>
 /// Kết quả sinh câu trả lời ngữ cảnh từ kiến trúc Hybrid ABSA + LLM (HC-04).

@@ -182,6 +182,62 @@ namespace HigenAbsa.Modules.Security.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HigenAbsa.Modules.Security.Domain.TenantSetting", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int?>("NegativeSpikeThreshold")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("NegativeSpikeWindowMinutes")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TelegramBotTokenEncrypted")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TelegramChatId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("WebhookUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("WeeklyDigestDayOfWeek")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<bool?>("WeeklyDigestEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("WeeklyDigestHour")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("WeeklyDigestMinute")
+                        .HasColumnType("int");
+
+                    b.Property<string>("WeeklyDigestRecipientsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId")
+                        .IsUnique();
+
+                    b.ToTable("TenantSettings", "security");
+                });
+
             modelBuilder.Entity("HigenAbsa.Modules.Security.Domain.RefreshToken", b =>
                 {
                     b.HasOne("HigenAbsa.Modules.Security.Domain.SystemUser", "User")

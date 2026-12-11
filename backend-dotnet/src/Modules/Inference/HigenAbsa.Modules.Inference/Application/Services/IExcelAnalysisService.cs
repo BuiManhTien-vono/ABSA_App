@@ -10,5 +10,15 @@ public interface IExcelAnalysisService
         bool saveToDb = true,
         Guid? storeId = null);
 
+    Task<ExcelBatchJobStatusDto> EnqueueExcelStreamAsync(
+        Stream stream,
+        string fileName,
+        Guid? storeId = null,
+        CancellationToken cancellationToken = default);
+
+    Task<ExcelBatchJobStatusDto?> GetBatchJobStatusAsync(
+        Guid batchId,
+        CancellationToken cancellationToken = default);
+
     byte[] GenerateSampleTemplateBytes();
 }

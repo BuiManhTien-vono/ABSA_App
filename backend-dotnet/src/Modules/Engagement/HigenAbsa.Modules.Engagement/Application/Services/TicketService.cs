@@ -100,6 +100,7 @@ public class TicketService(
         var priority = !string.IsNullOrWhiteSpace(request.Priority)
             ? request.Priority.Trim().ToUpperInvariant()
             : TicketPriorityPolicy.FromRating(review.Rating);
+        var assigneeId = await RoundRobinAssigneeHelper.PickNextAsync(db, userLookup);
 
         var ticket = new Ticket
         {
@@ -114,6 +115,7 @@ public class TicketService(
             Description = string.IsNullOrWhiteSpace(request.Description) ? review.ReviewText : request.Description.Trim(),
             Priority = priority,
             Status = "OPEN",
+            AssignedToUserId = assigneeId,
             DueAt = TicketSlaPolicy.CalculateDueAt(priority, now),
             IsSlaBreached = false,
             CreatedAt = now
@@ -399,5 +401,61 @@ public class TicketService(
         }
 
         return tickets.Count;
+    }
+
+    public async Task<List<TicketCommentDto>> GetCommentsAsync(Guid ticketId, CancellationToken ct = default)
+    {
+        return await db.TicketComments
+            .AsNoTracking()
+            .Where(c => c.TicketId == ticketId)
+            .OrderBy(c => c.CreatedAt)
+            .Select(c => new TicketCommentDto
+            {
+                Id = c.Id,
+                TicketId = c.TicketId,
+                AuthorUserId = c.AuthorUserId,
+                AuthorName = c.AuthorName,
+                Content = c.Content,
+                IsInternal = c.IsInternal,
+                CreatedAt = c.CreatedAt
+            })
+            .ToListAsync(ct);
+    }
+
+    public async Task<TicketCommentDto?> AddCommentAsync(
+        Guid ticketId, Guid authorUserId, CreateTicketCommentRequest request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Content))
+            throw new ArgumentException("Comment content cannot be empty.");
+
+        var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == ticketId, ct);
+        if (ticket == null) return null;
+
+        var author = await userLookup.GetByIdAsync(authorUserId, ct);
+        var comment = new TicketComment
+        {
+            Id = Guid.NewGuid(),
+            TenantId = ticket.TenantId,
+            TicketId = ticket.Id,
+            AuthorUserId = authorUserId,
+            AuthorName = author?.FullName ?? "Nhân viên CSKH",
+            Content = request.Content.Trim(),
+            IsInternal = request.IsInternal,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        db.TicketComments.Add(comment);
+        await db.SaveChangesAsync(ct);
+
+        return new TicketCommentDto
+        {
+            Id = comment.Id,
+            TicketId = comment.TicketId,
+            AuthorUserId = comment.AuthorUserId,
+            AuthorName = comment.AuthorName,
+            Content = comment.Content,
+            IsInternal = comment.IsInternal,
+            CreatedAt = comment.CreatedAt
+        };
     }
 }

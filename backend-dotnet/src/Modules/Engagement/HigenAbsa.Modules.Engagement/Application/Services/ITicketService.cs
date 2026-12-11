@@ -14,5 +14,7 @@ public interface ITicketService
     Task<TicketDetailDto?> ResolveTicketAsync(Guid id, string resolutionNotes);
     Task<TicketStatsDto> GetTicketStatsAsync();
     Task<int> EscalateOverdueTicketsAsync(DateTimeOffset nowUtc, CancellationToken ct = default);
+    Task<List<TicketCommentDto>> GetCommentsAsync(Guid ticketId, CancellationToken ct = default);
+    Task<TicketCommentDto?> AddCommentAsync(Guid ticketId, Guid authorUserId, CreateTicketCommentRequest request, CancellationToken ct = default);
 }
 

@@ -144,4 +144,21 @@ public class Notification : BaseEntity
     public DateTimeOffset? ReadAt { get; set; }
 }
 
+/// <summary>REQ-SYS-05 (NV7-D): Luồng bình luận nội bộ CSKH trên từng Ticket.</summary>
+[Table("TicketComments", Schema = "engagement")]
+public class TicketComment : BaseEntity
+{
+    public Guid TicketId { get; set; }
+
+    public Guid AuthorUserId { get; set; }
+
+    [Required, MaxLength(200)]
+    public string AuthorName { get; set; } = "";
+
+    [Required, MaxLength(2000)]
+    public string Content { get; set; } = "";
+
+    public bool IsInternal { get; set; } = true;
+}
+
 

@@ -3,6 +3,7 @@ using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Contracts;
 using HigenAbsa.SharedKernel.Domain;
+using HigenAbsa.SharedKernel.Jobs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -19,7 +20,10 @@ public sealed class AutomationRuleProcessor(
     IInferenceLookupContract? inferenceLookup = null,
     IAiReplyContract? aiReply = null,
     ILogger<AutomationRuleProcessor>? logger = null,
-    INotificationService? notificationService = null)
+    INotificationService? notificationService = null,
+    IUserLookupContract? userLookup = null,
+    IDelayedReplyScheduler? delayedScheduler = null,
+    IMarketplaceReplyContract? marketplaceReply = null)
 {
     public async Task ProcessAsync(
         Guid reviewId,
@@ -93,6 +97,7 @@ public sealed class AutomationRuleProcessor(
             ? storeName.Trim()
             : (reviewDto?.StoreName ?? storeDto?.StoreName);
 
+        ReviewResponse? createdResponse = null;
         if (actionType != "CREATE_TICKET_ONLY")
         {
             var existingResponse = await db.ReviewResponses
@@ -166,7 +171,20 @@ public sealed class AutomationRuleProcessor(
                         _ => ("SENT", now)
                     };
 
-                    db.ReviewResponses.Add(new ReviewResponse
+                    string? platformResponseId = null;
+                    string? errorMessage = null;
+                    if (status == "SENT" && marketplaceReply != null)
+                    {
+                        var push = await marketplaceReply.PushReplyAsync(reviewId, safeReply, cancellationToken);
+                        platformResponseId = push.PlatformResponseId;
+                        if (!push.Success)
+                        {
+                            status = "FAILED";
+                            errorMessage = push.ErrorMessage;
+                        }
+                    }
+
+                    createdResponse = new ReviewResponse
                     {
                         Id = Guid.NewGuid(),
                         ReviewId = reviewId,
@@ -174,10 +192,13 @@ public sealed class AutomationRuleProcessor(
                         ResponseType = "AUTOMATIC",
                         TemplateId = template?.Id,
                         AiGeneratedSuggestion = aiSuggestion,
+                        PlatformResponseId = platformResponseId,
                         Status = status,
+                        ErrorMessage = errorMessage,
                         SentAt = sentAt,
                         CreatedAt = now
-                    });
+                    };
+                    db.ReviewResponses.Add(createdResponse);
                 }
             }
         }
@@ -191,6 +212,7 @@ public sealed class AutomationRuleProcessor(
             if (!existingTicket)
             {
                 var priority = TicketPriorityPolicy.FromRating(rating);
+                var assigneeId = await RoundRobinAssigneeHelper.PickNextAsync(db, userLookup, cancellationToken);
 
                 createdTicket = new Ticket
                 {
@@ -202,6 +224,7 @@ public sealed class AutomationRuleProcessor(
                     Description = reviewText,
                     Priority = priority,
                     Status = "OPEN",
+                    AssignedToUserId = assigneeId,
                     DueAt = TicketSlaPolicy.CalculateDueAt(priority, now),
                     IsSlaBreached = false,
                     CreatedAt = now
@@ -233,6 +256,22 @@ public sealed class AutomationRuleProcessor(
                 return;
             }
             throw;
+        }
+
+        if (createdResponse is { Status: "SENT" } && reviewLookup != null)
+        {
+            await reviewLookup.MarkReviewRepliedAsync(reviewId, cancellationToken);
+        }
+        else if (createdResponse is { Status: "QUEUED" } && delayedScheduler != null)
+        {
+            try
+            {
+                await delayedScheduler.ScheduleAsync(createdResponse.TenantId, createdResponse.Id, createdResponse.SentAt, cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger?.LogWarning(ex, "Không thể đăng ký trigger Quartz cho ReviewResponse {ResponseId}; job quét bù sẽ xử lý.", createdResponse.Id);
+            }
         }
 
         if (createdTicket != null && notificationService != null)

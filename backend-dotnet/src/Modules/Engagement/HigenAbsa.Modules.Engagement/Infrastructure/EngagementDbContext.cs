@@ -17,6 +17,7 @@ public class EngagementDbContext(
     public DbSet<AutomationRule> AutomationRules => Set<AutomationRule>();
     public DbSet<ReviewResponse> ReviewResponses => Set<ReviewResponse>();
     public DbSet<Ticket> Tickets => Set<Ticket>();
+    public DbSet<TicketComment> TicketComments => Set<TicketComment>();
     public DbSet<Notification> Notifications => Set<Notification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -67,6 +68,16 @@ public class EngagementDbContext(
             entity.HasIndex(e => new { e.TenantId, e.ReviewId }).IsUnique();
             entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
             entity.Property(e => e.Title).HasMaxLength(255).IsRequired();
+        });
+
+        modelBuilder.Entity<TicketComment>(entity =>
+        {
+            entity.ToTable("TicketComments", SchemaName);
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.TenantId, e.TicketId, e.CreatedAt });
+            entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
+            entity.Property(e => e.AuthorName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Content).HasMaxLength(2000).IsRequired();
         });
 
         modelBuilder.Entity<Notification>(entity =>

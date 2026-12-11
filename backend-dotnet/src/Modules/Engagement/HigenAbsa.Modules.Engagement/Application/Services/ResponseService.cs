@@ -11,7 +11,8 @@ public class ResponseService(
     EngagementDbContext db,
     IStoreLookupContract storeLookup,
     IUserLookupContract userLookup,
-    IReviewLookupContract? reviewLookup = null) : IResponseService
+    IReviewLookupContract? reviewLookup = null,
+    IMarketplaceReplyContract? marketplaceReply = null) : IResponseService
 {
     private static readonly HashSet<string> ValidActionTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -418,6 +419,20 @@ public class ResponseService(
         if (reviewLookup != null && await reviewLookup.GetByIdAsync(reviewId) == null)
             throw new KeyNotFoundException($"Review '{reviewId}' not found.");
 
+        string status = "SUCCESS";
+        string? platformResponseId = null;
+        string? errorMessage = null;
+        if (marketplaceReply != null)
+        {
+            var push = await marketplaceReply.PushReplyAsync(reviewId, request.ResponseText.Trim());
+            platformResponseId = push.PlatformResponseId;
+            if (!push.Success)
+            {
+                status = "FAILED";
+                errorMessage = push.ErrorMessage;
+            }
+        }
+
         var response = new ReviewResponse
         {
             Id = Guid.NewGuid(),
@@ -425,7 +440,9 @@ public class ResponseService(
             ResponseText = request.ResponseText.Trim(),
             ResponseType = "MANUAL",
             RespondedByUserId = userId,
-            Status = "SUCCESS",
+            PlatformResponseId = platformResponseId,
+            Status = status,
+            ErrorMessage = errorMessage,
             SentAt = DateTimeOffset.UtcNow,
             CreatedAt = DateTimeOffset.UtcNow
         };
@@ -433,7 +450,7 @@ public class ResponseService(
         db.ReviewResponses.Add(response);
         await db.SaveChangesAsync();
 
-        if (reviewLookup != null)
+        if (status == "SUCCESS" && reviewLookup != null)
             await reviewLookup.MarkReviewRepliedAsync(reviewId);
 
         var user = await userLookup.GetByIdAsync(userId);
@@ -445,6 +462,8 @@ public class ResponseService(
             ResponseText = response.ResponseText,
             ResponseType = response.ResponseType,
             Status = response.Status,
+            PlatformResponseId = response.PlatformResponseId,
+            ErrorMessage = response.ErrorMessage,
             RespondedByName = user?.FullName,
             RespondedAt = response.SentAt
         };
@@ -459,12 +478,23 @@ public class ResponseService(
             throw new InvalidOperationException("Only DRAFT responses can be approved.");
 
         response.Status = "SENT";
+        response.ErrorMessage = null;
+        if (marketplaceReply != null)
+        {
+            var push = await marketplaceReply.PushReplyAsync(response.ReviewId, response.ResponseText);
+            response.PlatformResponseId = push.PlatformResponseId;
+            if (!push.Success)
+            {
+                response.Status = "FAILED";
+                response.ErrorMessage = push.ErrorMessage;
+            }
+        }
         response.RespondedByUserId = userId;
         response.SentAt = DateTimeOffset.UtcNow;
         response.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync();
 
-        if (reviewLookup != null)
+        if (response.Status == "SENT" && reviewLookup != null)
             await reviewLookup.MarkReviewRepliedAsync(response.ReviewId);
 
         var user = await userLookup.GetByIdAsync(userId);
@@ -475,6 +505,8 @@ public class ResponseService(
             ResponseText = response.ResponseText,
             ResponseType = response.ResponseType,
             Status = response.Status,
+            PlatformResponseId = response.PlatformResponseId,
+            ErrorMessage = response.ErrorMessage,
             RespondedByName = user?.FullName,
             RespondedAt = response.SentAt
         };
@@ -499,6 +531,8 @@ public class ResponseService(
             ResponseText = r.ResponseText,
             ResponseType = r.ResponseType,
             Status = r.Status,
+            PlatformResponseId = r.PlatformResponseId,
+            ErrorMessage = r.ErrorMessage,
             RespondedByName = r.RespondedByUserId.HasValue && userDict.TryGetValue(r.RespondedByUserId.Value, out var name) ? name : null,
             RespondedAt = r.SentAt
         }).ToList();
