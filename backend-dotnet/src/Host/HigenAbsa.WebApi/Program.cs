@@ -5,6 +5,7 @@ using System.Threading.RateLimiting;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
@@ -21,6 +22,7 @@ using HigenAbsa.Modules.Inference;
 using HigenAbsa.Modules.Inference.Application.Services;
 using HigenAbsa.Modules.Reporting;
 using HigenAbsa.Modules.Security;
+using HigenAbsa.WebApi.Caching;
 using HigenAbsa.WebApi.Filters;
 using HigenAbsa.WebApi.Health;
 using HigenAbsa.WebApi.Middleware;
@@ -81,13 +83,17 @@ if (!string.IsNullOrWhiteSpace(redisConnection))
     });
 }
 
-// Output Caching cho các endpoint Dashboard (TTL 30 giây, phân tách theo Query + Authorization)
+// Output Caching cho các endpoint Dashboard (TTL 30 giây, cho phép Authorization + cô lập theo TenantId)
 builder.Services.AddOutputCache(options =>
 {
-    options.AddPolicy("DashboardCache", policy => policy
-        .Expire(TimeSpan.FromSeconds(30))
-        .SetVaryByQuery("*")
-        .SetVaryByHeader("Authorization"));
+    options.AddPolicy("DashboardCache", new TenantAwareOutputCachePolicy());
+});
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
 });
 
 // 5. Đăng ký 5 Module Nghiệp vụ độc lập (5 DbContext & 5 Schema tách biệt)
@@ -274,7 +280,8 @@ builder.Services.AddSwaggerGen(c =>
 
 var app = builder.Build();
 
-// Middleware Pipeline
+// Middleware Pipeline (ForwardedHeaders đầu tiên để RateLimiter & Cookie Secure nhận đúng IP/Proto sau Nginx)
+app.UseForwardedHeaders();
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseSerilogRequestLogging();
@@ -283,9 +290,12 @@ app.UseSerilogRequestLogging();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
-    context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
+    context.Response.Headers.TryAdd("X-Frame-Options", "SAMEORIGIN");
     context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
-    context.Response.Headers.TryAdd("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'");
+    if (!context.Request.Path.StartsWithSegments("/swagger"))
+    {
+        context.Response.Headers.TryAdd("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'");
+    }
     if (!app.Environment.IsDevelopment())
     {
         context.Response.Headers.TryAdd("Strict-Transport-Security", "max-age=31536000; includeSubDomains");

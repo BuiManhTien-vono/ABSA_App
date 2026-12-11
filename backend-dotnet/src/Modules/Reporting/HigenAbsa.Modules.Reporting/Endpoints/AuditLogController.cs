@@ -9,7 +9,7 @@ namespace HigenAbsa.Modules.Reporting.Endpoints;
 
 [ApiController]
 [Route("api/v1/audit-logs")]
-[Authorize(Roles = "ADMIN")]
+[Authorize(Roles = "ADMIN,SUPER_ADMIN")]
 public class AuditLogController(IAuditLogService auditLogService) : ControllerBase
 {
     [HttpGet]

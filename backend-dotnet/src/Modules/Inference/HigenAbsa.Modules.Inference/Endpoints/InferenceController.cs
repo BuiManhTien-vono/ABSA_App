@@ -291,7 +291,7 @@ public class InferenceController(
     /// Xuất dữ liệu nhãn đã hiệu đính ra định dạng JSONL dùng trực tiếp cho script huấn luyện ViSoBERT v9.
     /// </summary>
     [HttpGet("/api/v1/inference/feedback/export-jsonl")]
-    [Authorize(Roles = "ADMIN")]
+    [Authorize(Roles = "ADMIN,SUPER_ADMIN")]
     public async Task<IActionResult> ExportLabelFeedbackJsonl(
         [FromServices] ILabelFeedbackService feedbackService,
         [FromQuery] bool onlyUnexported = false,

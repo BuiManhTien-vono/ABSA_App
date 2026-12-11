@@ -13,7 +13,7 @@ public class DashboardService(
 
     public Task<DashboardKpiDto> GetKpiAsync(DateTime? dateFrom, DateTime? dateTo)
     {
-        var cacheKey = $"dashboard:kpi:{dateFrom:O}:{dateTo:O}";
+        var cacheKey = $"dashboard:kpi:{db.CurrentTenantId:N}:{dateFrom:O}:{dateTo:O}";
         return GetOrCreateCachedAsync(cacheKey, () => ComputeKpiAsync(dateFrom, dateTo));
     }
 
@@ -79,7 +79,7 @@ public class DashboardService(
     public Task<List<SentimentTrendDto>> GetSentimentTrendAsync(
         DateTime? dateFrom, DateTime? dateTo, string groupBy)
     {
-        var cacheKey = $"dashboard:trend:{dateFrom:O}:{dateTo:O}:{groupBy}";
+        var cacheKey = $"dashboard:trend:{db.CurrentTenantId:N}:{dateFrom:O}:{dateTo:O}:{groupBy}";
         return GetOrCreateCachedAsync(cacheKey, () => ComputeSentimentTrendAsync(dateFrom, dateTo, groupBy));
     }
 
@@ -143,7 +143,7 @@ public class DashboardService(
     public Task<List<PlatformDistributionDto>> GetPlatformDistributionAsync(
         DateTime? dateFrom, DateTime? dateTo)
     {
-        var cacheKey = $"dashboard:platform-dist:{dateFrom:O}:{dateTo:O}";
+        var cacheKey = $"dashboard:platform-dist:{db.CurrentTenantId:N}:{dateFrom:O}:{dateTo:O}";
         return GetOrCreateCachedAsync(cacheKey, () => ComputePlatformDistributionAsync(dateFrom, dateTo));
     }
 
@@ -151,7 +151,7 @@ public class DashboardService(
         DateTime? dateFrom, DateTime? dateTo)
     {
         var query = from r in db.ReadReviews.AsNoTracking()
-                    join s in db.ReadStores.AsNoTracking() on r.StoreId equals s.Id
+                    join s in db.ReadStores.AsNoTracking() on r.StoreId equals (Guid?)s.Id
                     join p in db.ReadPlatforms.AsNoTracking() on s.PlatformId equals p.Id
                     select new { r.ReviewCreatedAt, p.Code, p.Name };
 
@@ -177,7 +177,7 @@ public class DashboardService(
     public Task<List<NegativeSpikeDto>> GetNegativeSpikesAsync(int days)
     {
         var clampedDays = Math.Clamp(days, 1, 365);
-        var cacheKey = $"dashboard:neg-spikes:{clampedDays}";
+        var cacheKey = $"dashboard:neg-spikes:{db.CurrentTenantId:N}:{clampedDays}";
         return GetOrCreateCachedAsync(cacheKey, () => ComputeNegativeSpikesAsync(clampedDays));
     }
 
@@ -190,7 +190,7 @@ public class DashboardService(
             from a in db.ReadAnalyses.AsNoTracking()
             join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
             join p in db.ReadProducts.AsNoTracking() on r.ProductId equals p.Id
-            join s in db.ReadStores.AsNoTracking() on r.StoreId equals s.Id
+            join s in db.ReadStores.AsNoTracking() on r.StoreId equals (Guid?)s.Id
             where a.OverallSentiment == "NEG" && a.ProcessedAt >= since && r.ProductId != null
             group a by new { ProductId = p.Id, ProductName = p.Name, StoreName = s.StoreName } into g
             orderby g.Count() descending
@@ -241,7 +241,7 @@ public class DashboardService(
 
         var reviewIds = recentReviews.Select(r => r.Id).ToList();
         var productIds = recentReviews.Where(r => r.ProductId.HasValue).Select(r => r.ProductId!.Value).Distinct().ToList();
-        var storeIds = recentReviews.Select(r => r.StoreId).Distinct().ToList();
+        var storeIds = recentReviews.Where(r => r.StoreId.HasValue).Select(r => r.StoreId!.Value).Distinct().ToList();
         var customerIds = recentReviews.Where(r => r.CustomerId.HasValue).Select(r => r.CustomerId!.Value).Distinct().ToList();
 
         var analyses = await db.ReadAnalyses.AsNoTracking()
@@ -268,14 +268,14 @@ public class DashboardService(
             OverallSentiment = analyses.TryGetValue(r.Id, out var sent) ? sent : null,
             CustomerName = r.CustomerId.HasValue && customers.TryGetValue(r.CustomerId.Value, out var cName) ? cName : null,
             ProductName = r.ProductId.HasValue && products.TryGetValue(r.ProductId.Value, out var pName) ? pName : null,
-            StoreName = stores.TryGetValue(r.StoreId, out var sName) ? sName : null,
+            StoreName = r.StoreId.HasValue && stores.TryGetValue(r.StoreId.Value, out var sName) ? sName : null,
             ReviewCreatedAt = r.ReviewCreatedAt
         }).ToList();
     }
 
     public Task<List<AspectSummaryDto>> GetAspectSummaryAsync(Guid? storeId = null)
     {
-        var cacheKey = $"dashboard:aspects:{storeId}";
+        var cacheKey = $"dashboard:aspects:{db.CurrentTenantId:N}:{storeId}";
         return GetOrCreateCachedAsync(cacheKey, () => ComputeAspectSummaryAsync(storeId));
     }
 
@@ -320,7 +320,7 @@ public class DashboardService(
             ? null
             : sentiment.Trim().ToUpperInvariant();
 
-        var cacheKey = $"dashboard:keywords:{storeId}:{normPlatform}:{from:O}:{to:O}:{normSentiment}:{clampedTop}";
+        var cacheKey = $"dashboard:keywords:{db.CurrentTenantId:N}:{storeId}:{normPlatform}:{from:O}:{to:O}:{normSentiment}:{clampedTop}";
         return GetOrCreateCachedAsync(cacheKey, () => ComputeKeywordAnalyticsAsync(
             storeId, normPlatform, from, to, normSentiment, clampedTop));
     }
@@ -368,7 +368,7 @@ public class DashboardService(
                 where p.Code.ToUpper() == platformCode
                 select s.Id).ToListAsync();
 
-            query = query.Where(x => matchingStoreIds.Contains(x.StoreId));
+            query = query.Where(x => x.StoreId.HasValue && matchingStoreIds.Contains(x.StoreId.Value));
         }
 
         if (!string.IsNullOrEmpty(sentiment))

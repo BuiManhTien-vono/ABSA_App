@@ -9,7 +9,7 @@ namespace HigenAbsa.Modules.Security.Endpoints;
 
 [ApiController]
 [Route("api/v1/users")]
-[Authorize(Roles = "ADMIN")]
+[Authorize(Roles = "ADMIN,SUPER_ADMIN")]
 public class UserController(IAuthService authService) : ControllerBase
 {
     [HttpGet]

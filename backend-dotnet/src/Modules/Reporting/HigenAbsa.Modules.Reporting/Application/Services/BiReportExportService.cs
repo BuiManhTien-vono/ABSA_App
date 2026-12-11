@@ -136,7 +136,7 @@ public sealed class BiReportExportService(
         // Điểm hài lòng theo sàn (Satisfaction % POS + avg rating)
         var platformRatings = await (
             from r in db.ReadReviews.AsNoTracking()
-            join s in db.ReadStores.AsNoTracking() on r.StoreId equals s.Id
+            join s in db.ReadStores.AsNoTracking() on r.StoreId equals (Guid?)s.Id
             join p in db.ReadPlatforms.AsNoTracking() on s.PlatformId equals p.Id
             where (!storeId.HasValue || r.StoreId == storeId.Value)
             select new { p.Code, p.Name, r.Rating, r.Id, r.ReviewCreatedAt })

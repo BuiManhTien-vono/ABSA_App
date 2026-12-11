@@ -5,7 +5,7 @@ import apiClient from './apiClient';
 const STORAGE_KEY = 'absa_notifications_data';
 const UNREAD_KEY = 'absa_notifications_unread_count';
 const EVENT_KEY = 'absa_notifications_changed';
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5058';
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
 const DEFAULT_NOTIFICATIONS = [];
 

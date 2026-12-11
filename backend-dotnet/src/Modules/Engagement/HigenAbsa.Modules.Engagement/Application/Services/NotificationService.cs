@@ -29,6 +29,7 @@ public class NotificationService(
         var entity = new Notification
         {
             Id = Guid.NewGuid(),
+            TenantId = db.CurrentTenantId,
             UserId = userId,
             StoreId = storeId,
             Type = type.Trim().ToUpperInvariant(),
@@ -51,8 +52,8 @@ public class NotificationService(
             try
             {
                 var targetGroup = userId.HasValue
-                    ? NotificationHub.UserGroup(userId.Value)
-                    : NotificationHub.AllStaffGroup;
+                    ? NotificationHub.TenantUserGroup(entity.TenantId, userId.Value)
+                    : NotificationHub.TenantAllStaffGroup(entity.TenantId);
 
                 await hubContext.Clients.Group(targetGroup).SendAsync("ReceiveNotification", dto, ct);
             }

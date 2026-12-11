@@ -10,7 +10,8 @@ namespace HigenAbsa.Modules.Engagement.Application.Services;
 public class ResponseService(
     EngagementDbContext db,
     IStoreLookupContract storeLookup,
-    IUserLookupContract userLookup) : IResponseService
+    IUserLookupContract userLookup,
+    IReviewLookupContract? reviewLookup = null) : IResponseService
 {
     private static readonly HashSet<string> ValidActionTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -80,6 +81,14 @@ public class ResponseService(
 
     public async Task<ResponseTemplateDto> CreateTemplateAsync(CreateTemplateRequest request, Guid userId)
     {
+        string? storeName = null;
+        if (request.StoreId.HasValue)
+        {
+            var store = await storeLookup.GetByIdAsync(request.StoreId.Value)
+                ?? throw new KeyNotFoundException($"Store '{request.StoreId.Value}' not found.");
+            storeName = store.StoreName;
+        }
+
         var template = new ResponseTemplate
         {
             Id = Guid.NewGuid(),
@@ -98,12 +107,6 @@ public class ResponseService(
         await db.SaveChangesAsync();
 
         var user = await userLookup.GetByIdAsync(userId);
-        string? storeName = null;
-        if (template.StoreId.HasValue)
-        {
-            var s = await storeLookup.GetByIdAsync(template.StoreId.Value);
-            storeName = s?.StoreName;
-        }
 
         return new ResponseTemplateDto
         {
@@ -248,6 +251,21 @@ public class ResponseService(
 
         var normalizedAction = NormalizeActionType(request.ActionType);
 
+        string storeName = "";
+        if (request.StoreId.HasValue)
+        {
+            var store = await storeLookup.GetByIdAsync(request.StoreId.Value)
+                ?? throw new KeyNotFoundException($"Store '{request.StoreId.Value}' not found.");
+            storeName = store.StoreName;
+        }
+
+        if (request.SelectedTemplateId.HasValue)
+        {
+            var templateExists = await db.ResponseTemplates.AnyAsync(t => t.Id == request.SelectedTemplateId.Value);
+            if (!templateExists)
+                throw new KeyNotFoundException($"Template '{request.SelectedTemplateId.Value}' not found.");
+        }
+
         var rule = new AutomationRule
         {
             Id = Guid.NewGuid(),
@@ -267,13 +285,6 @@ public class ResponseService(
 
         db.AutomationRules.Add(rule);
         await db.SaveChangesAsync();
-
-        string storeName = "";
-        if (rule.StoreId.HasValue)
-        {
-            var s = await storeLookup.GetByIdAsync(rule.StoreId.Value);
-            storeName = s?.StoreName ?? "";
-        }
 
         return new AutomationRuleDto
         {
@@ -313,7 +324,13 @@ public class ResponseService(
             if (request.DelayMinutes.Value < 0) throw new ArgumentException("DelayMinutes cannot be negative.");
             rule.DelayMinutes = request.DelayMinutes.Value;
         }
-        if (request.SelectedTemplateId.HasValue) rule.SelectedTemplateId = request.SelectedTemplateId.Value;
+        if (request.SelectedTemplateId.HasValue)
+        {
+            var tmplExists = await db.ResponseTemplates.AnyAsync(t => t.Id == request.SelectedTemplateId.Value);
+            if (!tmplExists)
+                throw new KeyNotFoundException($"Template '{request.SelectedTemplateId.Value}' not found.");
+            rule.SelectedTemplateId = request.SelectedTemplateId.Value;
+        }
         if (request.UseAiGenerative.HasValue) rule.UseAiGenerative = request.UseAiGenerative.Value;
         if (request.AutoCreateTicket.HasValue) rule.AutoCreateTicket = request.AutoCreateTicket.Value;
         if (request.IsEnabled.HasValue) rule.IsEnabled = request.IsEnabled.Value;
@@ -397,6 +414,9 @@ public class ResponseService(
     {
         if (string.IsNullOrWhiteSpace(request.ResponseText))
             throw new ArgumentException("Response message cannot be empty or whitespace.");
+
+        if (reviewLookup != null && await reviewLookup.GetByIdAsync(reviewId) == null)
+            throw new KeyNotFoundException($"Review '{reviewId}' not found.");
 
         var response = new ReviewResponse
         {

@@ -24,6 +24,7 @@
     <ProjectReference Include="..\..\src\Modules\Inference\HigenAbsa.Modules.Inference\HigenAbsa.Modules.Inference.csproj" />
     <ProjectReference Include="..\..\src\Modules\Engagement\HigenAbsa.Modules.Engagement\HigenAbsa.Modules.Engagement.csproj" />
     <ProjectReference Include="..\..\src\Modules\Reporting\HigenAbsa.Modules.Reporting\HigenAbsa.Modules.Reporting.csproj" />
+    <ProjectReference Include="..\..\src\Host\HigenAbsa.WebApi\HigenAbsa.WebApi.csproj" />
   </ItemGroup>
 
   <ItemGroup>

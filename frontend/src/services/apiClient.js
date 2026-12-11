@@ -1,7 +1,7 @@
 // src/services/apiClient.js
 // Wrapper fetch với auto-inject Bearer Token, Single-flight Auto Refresh & HttpOnly Cookie support
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5058';
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
 export function buildQuery(params = {}) {
   const cleaned = {};

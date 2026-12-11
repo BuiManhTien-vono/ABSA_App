@@ -594,3 +594,40 @@ BEGIN
     CREATE INDEX IX_OutboxMessages_Relay ON messaging.OutboxMessages(IsDeadLettered, ProcessedOnUtc, NextRetryAtUtc);
 END
 GO
+
+-- =============================================================================
+-- WAVE 1 (P0): CẬP NHẬT UNIQUE INDEX ĐA TENANT & SEED SUPER_ADMIN / CSKH_STAFF
+-- =============================================================================
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_DailyPlatformSummaries_Date_Platform' AND object_id = OBJECT_ID('reporting.DailyPlatformSummaries'))
+    DROP INDEX IX_DailyPlatformSummaries_Date_Platform ON reporting.DailyPlatformSummaries;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_DailyPlatformSummaries_TenantId_Date_Platform' AND object_id = OBJECT_ID('reporting.DailyPlatformSummaries'))
+    CREATE UNIQUE INDEX IX_DailyPlatformSummaries_TenantId_Date_Platform ON reporting.DailyPlatformSummaries(TenantId, SummaryDate, PlatformCode);
+GO
+
+DECLARE @uqReviewConstraint SYSNAME;
+SELECT @uqReviewConstraint = kc.name
+FROM sys.key_constraints kc
+JOIN sys.index_columns ic ON kc.parent_object_id = ic.object_id AND kc.unique_index_id = ic.index_id
+JOIN sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id
+WHERE kc.parent_object_id = OBJECT_ID('coresync.Reviews')
+  AND kc.type = 'UQ'
+  AND c.name = 'PlatformReviewId';
+IF @uqReviewConstraint IS NOT NULL
+    EXEC(N'ALTER TABLE coresync.Reviews DROP CONSTRAINT ' + QUOTENAME(@uqReviewConstraint) + N';');
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Reviews_TenantId_PlatformReviewId' AND object_id = OBJECT_ID('coresync.Reviews'))
+    CREATE UNIQUE INDEX IX_Reviews_TenantId_PlatformReviewId ON coresync.Reviews(TenantId, PlatformReviewId);
+GO
+
+-- Seed tài khoản SUPER_ADMIN & CSKH_STAFF mặc định (Mật khẩu: Password123!)
+IF NOT EXISTS (SELECT 1 FROM security.SystemUsers WHERE Email = 'superadmin@higen.vn')
+BEGIN
+    INSERT INTO security.SystemUsers (Id, TenantId, Email, PasswordHash, FullName, PhoneNumber, Role, IsActive, CreatedAt)
+    VALUES ('11111111-1111-1111-1111-111111111113', '00000000-0000-0000-0000-000000000001', 'superadmin@higen.vn', '$2a$11$p7qoCzngODNWT763hFCg8eNwwkgzJRjVdDRwsCx3BtAjixR5sJFTu', N'Platform Super Admin', '0900000001', 'SUPER_ADMIN', 1, SYSDATETIMEOFFSET());
+END
+
+IF NOT EXISTS (SELECT 1 FROM security.SystemUsers WHERE Email = 'cskh@higen.vn')
+BEGIN
+    INSERT INTO security.SystemUsers (Id, TenantId, Email, PasswordHash, FullName, PhoneNumber, Role, IsActive, CreatedAt)
+    VALUES ('11111111-1111-1111-1111-111111111114', '00000000-0000-0000-0000-000000000001', 'cskh@higen.vn', '$2a$11$p7qoCzngODNWT763hFCg8eNwwkgzJRjVdDRwsCx3BtAjixR5sJFTu', N'Nhân Viên CSKH', '0900000002', 'CSKH_STAFF', 1, SYSDATETIMEOFFSET());
+END
+GO

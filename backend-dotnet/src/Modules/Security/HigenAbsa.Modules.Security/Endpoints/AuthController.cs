@@ -18,7 +18,7 @@ public class AuthController(
     IHostEnvironment? environment = null) : ControllerBase
 {
     public const string RefreshTokenCookieName = "absa_refresh_token";
-    public const string RefreshTokenCookiePath = "/api/v1/auth/refresh-token";
+    public const string RefreshTokenCookiePath = "/api/v1/auth";
 
     [HttpPost("register")]
     [EnableRateLimiting("auth")]
@@ -118,6 +118,10 @@ public class AuthController(
         if (!string.IsNullOrWhiteSpace(token))
         {
             await authService.LogoutAsync(token, ipAddress);
+        }
+        else if (Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+        {
+            await authService.LogoutByUserIdAsync(userId, ipAddress);
         }
 
         Response.Cookies.Delete(RefreshTokenCookieName, BuildRefreshCookieOptions());

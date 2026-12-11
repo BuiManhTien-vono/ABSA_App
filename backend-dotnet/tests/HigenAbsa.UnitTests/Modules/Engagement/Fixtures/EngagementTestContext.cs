@@ -70,7 +70,8 @@ public sealed class EngagementTestContext : IDisposable
         ResponseService = new ResponseService(
             DbContext,
             StoreLookup,
-            UserLookup);
+            UserLookup,
+            ReviewLookup);
 
         NegativeReviewHandler = new NegativeReviewDetectedEventHandler(DbContext, NotificationService, SpikeDetector);
         ReviewAnalyzedHandler = new EngagementReviewAnalyzedEventHandler(SpikeDetector);
