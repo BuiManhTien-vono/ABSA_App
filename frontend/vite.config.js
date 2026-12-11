@@ -30,5 +30,18 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./tests/setup.js'],
+    include: ['tests/**/*.test.{js,jsx}'],
+    exclude: ['node_modules', 'dist', 'dist_check', 'e2e'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary', 'lcov'],
+      reportsDirectory: './coverage',
+      include: ['src/**/*.{js,jsx}'],
+      exclude: ['src/main.jsx'],
+      thresholds: {
+        lines: 40,
+        statements: 40,
+      },
+    },
   },
 })

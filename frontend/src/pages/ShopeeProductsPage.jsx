@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Search, Star, Package, ChevronRight, ExternalLink, Eye, ShoppingCart, TrendingUp, ArrowUpDown } from 'lucide-react';
+import { Search, Star, Package, ChevronRight, ShoppingCart, TrendingUp } from 'lucide-react';
 import { MOCK_SHOPEE_STORES } from './ShopeeStoresPage';
 
 // Mock products data generator per store

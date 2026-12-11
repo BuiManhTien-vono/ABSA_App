@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Star, ThumbsUp, ThumbsDown, MessageSquare, Sparkles } from 'lucide-react';
+import { ArrowLeft, Star, Sparkles } from 'lucide-react';
 import productService from '../services/productService';
 import { getAspectLabel, getMacroLabel } from '../utils/aspectMapper';
 

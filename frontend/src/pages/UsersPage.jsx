@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, useMemo } from 'react';
 import {
-  Users, Plus, Shield, ShieldAlert, Headphones, Store, Building2,
+  Users, Plus, Shield, ShieldAlert, Headphones, Store,
   Search, RefreshCw, Lock, Unlock,
   UserCheck, AlertCircle, X, Mail, Key, User
 } from 'lucide-react';

@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
-  ArrowLeft, Package, Star, MessageSquare, Search, Store, ChevronRight, RefreshCw
+  ArrowLeft, Star, MessageSquare, Search, Store, ChevronRight, RefreshCw
 } from 'lucide-react';
 import storeService from '../services/storeService';
 import productService from '../services/productService';

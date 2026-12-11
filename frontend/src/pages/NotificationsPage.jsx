@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Bell,
   AlertTriangle,
   Headphones,
   MessageSquare,
@@ -12,7 +11,6 @@ import {
   ExternalLink,
   CheckCheck,
   Search,
-  Filter,
   Inbox
 } from 'lucide-react';
 import notificationService from '../services/notificationService';

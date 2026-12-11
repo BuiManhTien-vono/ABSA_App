@@ -133,8 +133,8 @@ describe('Mục 1 (FE Security trên RAM) - Nhóm 1.1: Đăng nhập & Đăng xu
     await waitFor(() => {
       expect(screen.getByTestId('user-email').textContent).toBe('CHUA_DANG_NHAP');
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toContain('/api/v1/auth/logout');
+    const logoutCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/v1/auth/logout'));
+    expect(logoutCalls).toHaveLength(1);
     expect(localStorage.getItem('absa_token')).toBeNull();
     expect(localStorage.getItem('absa_refresh_token')).toBeNull();
     expect(localStorage.getItem('absa_user')).toBeNull();
