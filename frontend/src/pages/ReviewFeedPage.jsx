@@ -213,6 +213,8 @@ export default function ReviewFeedPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [responseText, setResponseText] = useState('');
   const [sendingResponse, setSendingResponse] = useState(false);
+  const [approvingId, setApprovingId] = useState(null);
+  const [responseHistory, setResponseHistory] = useState([]);
   const [responseTemplates, setResponseTemplates] = useState([]);
 
   // Stores list for multi-shop filtering
@@ -223,6 +225,7 @@ export default function ReviewFeedPage() {
   // Filters
   const [rating, setRating] = useState('');
   const [sentiment, setSentiment] = useState(() => searchParams.get('sentiment') || '');
+  const [includeMixed, setIncludeMixed] = useState(() => searchParams.get('includeMixed') === 'true');
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState(() => searchParams.get('keyword') || searchParams.get('search') || '');
   const [page, setPage] = useState(1);
@@ -231,9 +234,11 @@ export default function ReviewFeedPage() {
     const kw = searchParams.get('keyword') ?? searchParams.get('search');
     const sent = searchParams.get('sentiment');
     const sid = searchParams.get('storeId');
+    const incMixed = searchParams.get('includeMixed');
     if (kw !== null) setSearch(kw);
     if (sent !== null) setSentiment(sent);
     if (sid !== null) setStoreId(sid);
+    if (incMixed !== null) setIncludeMixed(incMixed === 'true');
   }, [searchParams]);
 
   // Product filter state
@@ -247,15 +252,21 @@ export default function ReviewFeedPage() {
   async function loadTemplates() {
     try {
       const res = await responseService.getTemplates({ pageSize: 50 }).catch(() => null);
-      setResponseTemplates(res?.items?.length > 0 ? res.items : DEFAULT_MOCK_TEMPLATES);
-    } catch (err) {
+      const raw = res?.items?.length > 0 ? res.items : DEFAULT_MOCK_TEMPLATES;
+      setResponseTemplates(raw.map((t) => ({
+        ...t,
+        targetRating: t.targetRating ?? t.target_rating ?? null,
+        targetSentiment: t.targetSentiment ?? t.target_sentiment ?? null,
+        contentTemplate: t.contentTemplate ?? t.content_template ?? '',
+      })));
+    } catch {
       setResponseTemplates(DEFAULT_MOCK_TEMPLATES);
     }
   }
 
   useEffect(() => {
     loadReviews();
-  }, [storeId, rating, sentiment, status, search, storesList]);
+  }, [storeId, rating, sentiment, includeMixed, status, search, storesList]);
 
   async function loadStores() {
     try {
@@ -354,16 +365,19 @@ export default function ReviewFeedPage() {
 
         // Fetch DB reviews
         let items = [];
+        let dbApiSucceeded = false;
         try {
           const baseParams = {
             pageSize: 100,
             storeId: storeId || undefined,
             rating: rating ? parseInt(rating, 10) : undefined,
-            sentiment,
-            status,
-            search,
+            sentiment: sentiment || undefined,
+            includeMixed: sentiment === 'NEG' && includeMixed ? 'true' : undefined,
+            status: status || undefined,
+            search: search || undefined,
           };
           const firstRes = await reviewService.getReviews({ ...baseParams, page: 1 });
+          dbApiSucceeded = true;
           const rawItems = [...(firstRes?.items || [])];
 
           const totalCount = firstRes?.totalCount ?? firstRes?.total_count ?? rawItems.length;
@@ -379,23 +393,14 @@ export default function ReviewFeedPage() {
             });
           }
 
-          items = rawItems.map((r) => ({
-            ...r,
-            platformReviewId: r.platformReviewId ?? r.platform_review_id,
-            commentText: r.commentText ?? r.comment_text ?? '',
-            reviewCreatedAt: r.reviewCreatedAt ?? r.review_created_at,
-            overallSentiment: r.overallSentiment ?? r.overall_sentiment ?? null,
-            sentimentScore: r.sentimentScore ?? r.sentiment_score ?? null,
-            customerName: r.customerName ?? r.customer_name ?? 'Khách hàng',
-            storeName: r.storeName ?? r.store_name ?? 'Gian hàng',
-            productName: r.productName ?? r.product_name ?? '',
-          }));
+          items = rawItems.map(normalizeReviewDto);
         } catch (e) {
           console.error('Error fetching reviews from DB:', e);
         }
 
-        // If All Stores is selected, combine DB reviews and mock reviews strictly for connected stores
-        if (!storeId) {
+        // Only use local mock reviews if API failed or no DB stores exist at all
+        const hasRealDbStores = storesList.some((s) => !s.isMock);
+        if (!storeId && (!dbApiSucceeded || (items.length === 0 && !hasRealDbStores))) {
           let aggregated = [];
           const connectedMockStores = storesList.filter(s => s.isMock);
           connectedMockStores.forEach(s => {
@@ -403,7 +408,7 @@ export default function ReviewFeedPage() {
           });
 
           if (rating) aggregated = aggregated.filter(r => String(r.rating) === String(rating));
-          if (sentiment) aggregated = aggregated.filter(r => r.overallSentiment === sentiment);
+          if (sentiment) aggregated = aggregated.filter(r => r.overallSentiment === sentiment || (includeMixed && sentiment === 'NEG' && r.overallSentiment === 'MIXED'));
           if (status) aggregated = aggregated.filter(r => r.status === status);
           if (search) {
             const q = search.toLowerCase();
@@ -439,19 +444,74 @@ export default function ReviewFeedPage() {
     }
   }
 
+  function normalizeReviewDto(r) {
+    if (!r) return null;
+    const rawAi = r.aiAnalysis ?? r.ai_analysis ?? null;
+    const normalizedAi = rawAi ? {
+      overallSentiment: rawAi.overallSentiment ?? rawAi.overall_sentiment ?? r.overallSentiment ?? r.overall_sentiment,
+      customerInsight: rawAi.customerInsight ?? rawAi.customer_insight ?? '',
+      rootCause: rawAi.rootCause ?? rawAi.root_cause ?? '',
+      businessRecommendation: rawAi.businessRecommendation ?? rawAi.business_recommendation ?? '',
+      suggestedSellerResponse: rawAi.suggestedSellerResponse ?? rawAi.suggested_seller_response ?? '',
+    } : null;
+
+    const normalizedAspects = Array.isArray(r.aspects)
+      ? r.aspects.map((a) => ({
+        ...a,
+        macroCategory: a.macroCategory ?? a.macro_category ?? '',
+        microAspect: a.microAspect ?? a.micro_aspect ?? '',
+        sentiment: a.sentiment ?? 'NEU',
+        sentimentScore: a.sentimentScore ?? a.sentiment_score ?? null,
+      }))
+      : [];
+
+    return {
+      ...r,
+      platformReviewId: r.platformReviewId ?? r.platform_review_id,
+      commentText: r.commentText ?? r.comment_text ?? '',
+      reviewCreatedAt: r.reviewCreatedAt ?? r.review_created_at,
+      overallSentiment: r.overallSentiment ?? r.overall_sentiment ?? null,
+      sentimentScore: r.sentimentScore ?? r.sentiment_score ?? null,
+      customerName: r.customerName ?? r.customer_name ?? 'Khách hàng',
+      storeName: r.storeName ?? r.store_name ?? 'Gian hàng',
+      productName: r.productName ?? r.product_name ?? '',
+      aiAnalysis: normalizedAi,
+      aspects: normalizedAspects,
+    };
+  }
+
+  function normalizeResponseHistory(list) {
+    return (Array.isArray(list) ? list : []).map((h) => ({
+      ...h,
+      responseText: h.responseText ?? h.response_text ?? '',
+      responseType: h.responseType ?? h.response_type ?? 'MANUAL',
+      status: h.status ?? 'SENT',
+      approvedByName: h.respondedByName ?? h.responded_by_name ?? h.approvedByName ?? h.approved_by_name ?? null,
+      scheduledSendAt: h.scheduledSendAt ?? h.scheduled_send_at ?? null,
+      sentAt: h.respondedAt ?? h.responded_at ?? h.sentAt ?? h.sent_at ?? null,
+      createdAt: h.respondedAt ?? h.responded_at ?? h.createdAt ?? h.created_at ?? null,
+    }));
+  }
+
   async function handleOpenDetail(rItem) {
     const id = typeof rItem === 'object' ? rItem.id : rItem;
     const target = typeof rItem === 'object' ? rItem : allReviews.find(r => r.id === id);
+    const isMockId = typeof id === 'string' && /^(mock-|lzd-|shopee-|spe-|tts-)/.test(id);
 
     try {
       setDetailLoading(true);
-      const detail = await reviewService.getReviewById(id).catch(() => null);
-      const finalDetail = detail || target;
+      const [detail, history] = await Promise.all([
+        isMockId ? Promise.resolve(null) : reviewService.getReviewById(id).catch(() => null),
+        isMockId ? Promise.resolve([]) : responseService.getResponseHistory(id).catch(() => []),
+      ]);
+
+      const finalDetail = normalizeReviewDto(detail || target);
       setSelectedReview(finalDetail);
+      setResponseHistory(normalizeResponseHistory(history));
 
       let autoResponse = finalDetail?.aiAnalysis?.suggestedSellerResponse || '';
 
-      if (responseTemplates.length > 0) {
+      if (responseTemplates.length > 0 && finalDetail) {
         let matchedTpl = responseTemplates.find(t =>
           (t.targetRating == null || t.targetRating === finalDetail.rating) &&
           (t.targetSentiment == null || t.targetSentiment === finalDetail.overallSentiment)
@@ -469,13 +529,30 @@ export default function ReviewFeedPage() {
       }
 
       setResponseText(autoResponse);
-    } catch (err) {
+    } catch {
       if (target) {
-        setSelectedReview(target);
-        setResponseText(target?.aiAnalysis?.suggestedSellerResponse || '');
+        const normalized = normalizeReviewDto(target);
+        setSelectedReview(normalized);
+        setResponseHistory([]);
+        setResponseText(normalized?.aiAnalysis?.suggestedSellerResponse || '');
       }
     } finally {
       setDetailLoading(false);
+    }
+  }
+
+  async function handleApproveDraft(responseId) {
+    if (!selectedReview) return;
+    try {
+      setApprovingId(responseId);
+      await responseService.approveResponse(responseId);
+      alert('Đã duyệt và gửi phản hồi nháp thành công!');
+      await handleOpenDetail(selectedReview);
+      loadReviews();
+    } catch (err) {
+      alert('Duyệt bản nháp thất bại: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setApprovingId(null);
     }
   }
 
@@ -591,7 +668,19 @@ export default function ReviewFeedPage() {
             <option value="POS">Tích cực (POS)</option>
             <option value="NEU">Trung tính (NEU)</option>
             <option value="NEG">Tiêu cực (NEG)</option>
+            <option value="MIXED">Hỗn hợp (MIXED)</option>
           </select>
+
+          {sentiment === 'NEG' && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--surface-700)', cursor: 'pointer', padding: '0 6px' }}>
+              <input
+                type="checkbox"
+                checked={includeMixed}
+                onChange={(e) => { setIncludeMixed(e.target.checked); setPage(1); }}
+              />
+              Bao gồm MIXED
+            </label>
+          )}
 
           <select className="review-feed__filter-select" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
             <option value="">Tất cả Trạng thái</option>
@@ -857,6 +946,47 @@ export default function ReviewFeedPage() {
                         </span>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {/* Response History & Drafts */}
+              {responseHistory.length > 0 && (
+                <div className="response-section" style={{ marginBottom: 14 }}>
+                  <h4 className="response-section__title">Lịch sử phản hồi & Bản nháp ({responseHistory.length})</h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {responseHistory.map((h) => (
+                      <div
+                        key={h.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: h.status === 'DRAFT' ? '#fef3c7' : 'var(--surface-50)',
+                          border: `1px solid ${h.status === 'DRAFT' ? '#fcd34d' : 'var(--surface-200)'}`,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8 }}>
+                          <span className={`badge ${h.status === 'SENT' ? 'badge--pos' : h.status === 'DRAFT' ? 'badge--neu' : h.status === 'FAILED' ? 'badge--neg' : 'badge--muted'}`}>
+                            {h.status} · {h.responseType}
+                          </span>
+                          <span style={{ fontSize: 11, color: 'var(--surface-500)' }}>
+                            {h.createdAt ? new Date(h.createdAt).toLocaleString('vi-VN') : ''}
+                          </span>
+                        </div>
+                        <p style={{ margin: '0 0 8px', color: 'var(--surface-800)', lineHeight: 1.5 }}>{h.responseText}</p>
+                        {h.status === 'DRAFT' && (
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--sm"
+                            disabled={approvingId === h.id}
+                            onClick={() => handleApproveDraft(h.id)}
+                          >
+                            {approvingId === h.id ? 'Đang duyệt...' : 'Duyệt & Gửi phản hồi'}
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

@@ -71,7 +71,8 @@ public class CoreSyncReviewLookupService(CoreSyncDbContext db) : IReviewLookupCo
                 r.ReviewCreatedAt,
                 r.Status,
                 r.Customer != null ? r.Customer.DisplayName : null,
-                r.Product != null ? r.Product.Name : null))
+                r.Product != null ? r.Product.Name : null,
+                r.Store != null ? r.Store.StoreName : null))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -95,8 +96,20 @@ public class CoreSyncReviewLookupService(CoreSyncDbContext db) : IReviewLookupCo
                 r.ReviewCreatedAt,
                 r.Status,
                 r.Customer != null ? r.Customer.DisplayName : null,
-                r.Product != null ? r.Product.Name : null))
+                r.Product != null ? r.Product.Name : null,
+                r.Store != null ? r.Store.StoreName : null))
             .ToDictionaryAsync(r => r.ReviewId, cancellationToken);
+    }
+
+    public async Task MarkReviewRepliedAsync(Guid reviewId, CancellationToken cancellationToken = default)
+    {
+        var review = await db.Reviews.FirstOrDefaultAsync(r => r.Id == reviewId, cancellationToken);
+        if (review == null || review.Status == "REPLIED")
+            return;
+
+        review.Status = "REPLIED";
+        review.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<int> GetCountByDateRangeAsync(DateTime? from, DateTime? to, CancellationToken cancellationToken = default)

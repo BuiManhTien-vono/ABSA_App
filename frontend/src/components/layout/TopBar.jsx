@@ -45,11 +45,13 @@ export default function TopBar({ title }) {
   // Notifications state
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState(() => notificationService.getNotifications());
+  const [unreadCount, setUnreadCount] = useState(() => notificationService.getUnreadCount());
   const notifRef = useRef(null);
 
   useEffect(() => {
     const unsubscribe = notificationService.subscribe((updated) => {
       setNotifications(updated);
+      setUnreadCount(notificationService.getUnreadCount());
     });
     return () => unsubscribe();
   }, []);
@@ -69,7 +71,7 @@ export default function TopBar({ title }) {
     };
   }, [notifOpen]);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  // Unread count synced via notificationService (supports server unread_count > page size)
 
   const handleSearch = (event) => {
     event.preventDefault();

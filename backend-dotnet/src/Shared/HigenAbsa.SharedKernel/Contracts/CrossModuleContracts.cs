@@ -71,12 +71,14 @@ public sealed record ReviewContractDto(
     DateTimeOffset ReviewCreatedAt,
     string Status,
     string? CustomerName = null,
-    string? ProductName = null);
+    string? ProductName = null,
+    string? StoreName = null);
 
 public interface IReviewLookupContract
 {
     Task<ReviewContractDto?> GetByIdAsync(Guid reviewId, CancellationToken cancellationToken = default);
     Task<int> GetCountByDateRangeAsync(DateTime? from, DateTime? to, CancellationToken cancellationToken = default);
+    Task MarkReviewRepliedAsync(Guid reviewId, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     /// <summary>
     /// P2-OPT-01: Tra cứu danh sách Review bằng 1 câu WHERE Id IN (...) duy nhất.
@@ -142,6 +144,9 @@ public interface IInferenceLookupContract
         }
         return result;
     }
+
+    Task<IReadOnlyList<Guid>> GetReviewIdsByKeywordAsync(string keyword, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<Guid>>([]);
 }
 
 /// <summary>

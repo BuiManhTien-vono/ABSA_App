@@ -7,6 +7,10 @@ const UNREAD_KEY = 'absa_notifications_unread_count';
 const EVENT_KEY = 'absa_notifications_changed';
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
+function getAuthToken() {
+  return localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+}
+
 const DEFAULT_NOTIFICATIONS = [];
 
 function mapBackendNotification(n) {
@@ -94,7 +98,7 @@ class NotificationService {
   }
 
   async syncFromServer(unreadOnly = false) {
-    if (!localStorage.getItem('absa_token')) return this.getNotifications();
+    if (!getAuthToken()) return this.getNotifications();
     try {
       const res = await apiClient.get(`/api/v1/notifications?page=1&pageSize=30&unreadOnly=${unreadOnly}`);
       const mapped = (res?.items || []).map(mapBackendNotification);
@@ -107,7 +111,7 @@ class NotificationService {
   }
 
   async startRealtime() {
-    const token = localStorage.getItem('absa_token');
+    const token = getAuthToken();
     if (!token) return;
     if (this.connection && this.connection.state === signalR.HubConnectionState.Connected) return;
     if (this.startingPromise) return this.startingPromise;
@@ -116,7 +120,7 @@ class NotificationService {
       try {
         const connection = new signalR.HubConnectionBuilder()
           .withUrl(`${API_BASE}/hubs/notifications`, {
-            accessTokenFactory: () => localStorage.getItem('absa_token') || '',
+            accessTokenFactory: () => getAuthToken() || '',
           })
           .withAutomaticReconnect()
           .configureLogging(signalR.LogLevel.None)
@@ -162,7 +166,7 @@ class NotificationService {
     const nextUnread = wasUnread ? Math.max(0, this.getUnreadCount() - 1) : this.getUnreadCount();
     this.saveNotifications(list, nextUnread);
 
-    if (localStorage.getItem('absa_token') && id && !String(id).startsWith('notif-')) {
+    if (getAuthToken() && id && !String(id).startsWith('notif-')) {
       apiClient.put(`/api/v1/notifications/${id}/read`, {}).catch(() => {});
     }
     return list;
@@ -172,7 +176,7 @@ class NotificationService {
     const list = this.getNotifications().map((n) => ({ ...n, read: true }));
     this.saveNotifications(list, 0);
 
-    if (localStorage.getItem('absa_token')) {
+    if (getAuthToken()) {
       apiClient.put('/api/v1/notifications/read-all', {}).catch(() => {});
     }
     return list;

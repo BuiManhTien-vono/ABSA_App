@@ -11,3 +11,4 @@ public static class TicketPriorityPolicy
         : rating == 3 ? "MEDIUM"
         : "LOW";
 }
+

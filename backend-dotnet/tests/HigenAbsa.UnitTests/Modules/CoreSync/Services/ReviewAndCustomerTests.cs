@@ -354,4 +354,44 @@ public class ReviewAndCustomerTests
         Assert.InRange(result.Page, 1, int.MaxValue);
         Assert.InRange(result.PageSize, 1, 100);
     }
+
+    [Fact]
+    public async Task GetReviewsAsync_IncludeMixedAndKeywordLookup_ReturnsAccurateFilteredResults()
+    {
+        using var context = new CoreSyncTestContext();
+        var storeId = Guid.NewGuid();
+        context.DbContext.StoreConnections.Add(new StoreConnection
+        {
+            Id = storeId,
+            PlatformId = 1,
+            StoreName = "HIGEN Fashion",
+            StoreCodeOnPlatform = "HF1"
+        });
+
+        var revNeg = new Review { Id = Guid.NewGuid(), StoreId = storeId, PlatformReviewId = "RN1", Rating = 1, CommentText = "Áo bung chỉ cổ" };
+        var revMixed = new Review { Id = Guid.NewGuid(), StoreId = storeId, PlatformReviewId = "RM1", Rating = 3, CommentText = "Vải đẹp nhưng hơi lâu" };
+        var revPos = new Review { Id = Guid.NewGuid(), StoreId = storeId, PlatformReviewId = "RP1", Rating = 5, CommentText = "Rất ưng" };
+        context.DbContext.Reviews.AddRange(revNeg, revMixed, revPos);
+        await context.DbContext.SaveChangesAsync();
+
+        context.FakeInferenceLookup.Analyses[revNeg.Id] = new InferenceSummaryContractDto(revNeg.Id, "NEG", 0.95f, null, null);
+        context.FakeInferenceLookup.Analyses[revMixed.Id] = new InferenceSummaryContractDto(revMixed.Id, "MIXED", 0.78f, null, null);
+        context.FakeInferenceLookup.Analyses[revPos.Id] = new InferenceSummaryContractDto(revPos.Id, "POS", 0.98f, null, null);
+        context.FakeInferenceLookup.KeywordReviewIds["bung chỉ"] = [revNeg.Id];
+        context.FakeInferenceLookup.KeywordReviewIds["lâu"] = [revMixed.Id];
+
+        // 1. NEG + includeMixed = true -> returns both NEG and MIXED
+        var negAndMixed = await context.ReviewService.GetReviewsAsync(
+            page: 1, pageSize: 20, storeId: storeId, productId: null,
+            rating: null, sentiment: "NEG", status: null, search: null, includeMixed: true);
+        Assert.Equal(2, negAndMixed.TotalCount);
+
+        // 2. Keyword lookup matches via IInferenceLookupContract
+        var keywordFiltered = await context.ReviewService.GetReviewsAsync(
+            page: 1, pageSize: 20, storeId: storeId, productId: null,
+            rating: null, sentiment: null, status: null, search: "bung chỉ", includeMixed: false);
+        var match = Assert.Single(keywordFiltered.Items);
+        Assert.Equal(revNeg.Id, match.Id);
+        Assert.True(context.FakeInferenceLookup.GetReviewIdsByKeywordCalls >= 1);
+    }
 }

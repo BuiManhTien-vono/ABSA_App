@@ -10,6 +10,7 @@ public class TicketListDto
     public byte ReviewRating { get; set; }
     public string? CustomerName { get; set; }
     public string? AssignedToName { get; set; }
+    public string? StoreName { get; set; }
     public string Priority { get; set; } = "MEDIUM";
     public string Status { get; set; } = "OPEN";
     public DateTimeOffset CreatedAt { get; set; }
@@ -28,7 +29,20 @@ public class TicketDetailDto : TicketListDto
     public string? CustomerInsight { get; set; }
     public string? SuggestedSellerResponse { get; set; }
     public string? ProductName { get; set; }
-    public string? StoreName { get; set; }
+}
+
+public class CreateTicketRequest
+{
+    [Required]
+    public Guid ReviewId { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Title { get; set; } = "";
+
+    public string? Description { get; set; }
+    public string? Priority { get; set; }
+    public string? CustomerName { get; set; }
+    public string? CustomerPhone { get; set; }
 }
 
 public class AssignTicketRequest

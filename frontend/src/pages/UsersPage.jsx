@@ -1,10 +1,12 @@
-import { useEffect, useState, useMemo } from 'react';
-import { 
-  Users, Plus, Shield, ShieldAlert, Headphones, Store, 
-  Search, RefreshCw, Lock, Unlock, CheckCircle2, XCircle, 
+import { useContext, useEffect, useState, useMemo } from 'react';
+import {
+  Users, Plus, Shield, ShieldAlert, Headphones, Store, Building2,
+  Search, RefreshCw, Lock, Unlock,
   UserCheck, AlertCircle, X, Mail, Key, User
 } from 'lucide-react';
 import userService from '../services/userService';
+import tenantService from '../services/tenantService';
+import { AuthContext } from '../context/auth';
 import './UsersPage.css';
 
 // Gradient colors for user avatars based on initial letter
@@ -30,8 +32,24 @@ function getInitials(name = '') {
   return name.slice(0, 2).toUpperCase();
 }
 
+function mapUserDto(u) {
+  return {
+    ...u,
+    fullName: u.fullName ?? u.full_name ?? '',
+    isActive: u.isActive ?? u.is_active ?? true,
+    createdAt: u.createdAt ?? u.created_at ?? null,
+    tenantId: u.tenantId ?? u.tenant_id ?? null,
+  };
+}
+
 export default function UsersPage() {
+  const authUser = useContext(AuthContext)?.user;
+  const isSuperAdmin = authUser?.role === 'SUPER_ADMIN';
+
   const [users, setUsers] = useState([]);
+  const [tenants, setTenants] = useState([]);
+  const [selectedTenantId, setSelectedTenantId] = useState('');
+  const [targetTenantId, setTargetTenantId] = useState('');
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
@@ -49,14 +67,24 @@ export default function UsersPage() {
   const [errorMessage, setErrorMessage] = useState('');
 
   useEffect(() => {
+    if (!isSuperAdmin) return;
+    tenantService.getTenants()
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.items || []);
+        setTenants(list);
+      })
+      .catch(() => {});
+  }, [isSuperAdmin]);
+
+  useEffect(() => {
     loadUsers();
-  }, []);
+  }, [selectedTenantId]);
 
   async function loadUsers() {
     try {
       setLoading(true);
-      const res = await userService.getUsers({ pageSize: 100 });
-      setUsers(res?.items || []);
+      const res = await userService.getUsers({ pageSize: 100 }, isSuperAdmin && selectedTenantId ? selectedTenantId : null);
+      setUsers((res?.items || []).map(mapUserDto));
     } catch (err) {
       console.error('Lỗi khi tải danh sách người dùng:', err);
     } finally {
@@ -69,9 +97,14 @@ export default function UsersPage() {
     setErrorMessage('');
     try {
       setIsSubmitting(true);
-      await userService.createUser(formData);
+      const tenantHeader = isSuperAdmin ? (targetTenantId || selectedTenantId || null) : null;
+      await userService.createUser({
+        ...formData,
+        full_name: formData.fullName,
+      }, tenantHeader);
       setShowModal(false);
       setFormData({ email: '', password: '', fullName: '', role: 'STORE_MANAGER' });
+      setTargetTenantId('');
       loadUsers();
     } catch (err) {
       setErrorMessage(err.message || 'Không thể tạo tài khoản');
@@ -82,9 +115,11 @@ export default function UsersPage() {
 
   async function handleToggleActive(user) {
     try {
-      await userService.updateUser(user.id, { isActive: !user.isActive });
+      const tenantHeader = isSuperAdmin && selectedTenantId ? selectedTenantId : null;
+      const nextActive = !user.isActive;
+      await userService.updateUser(user.id, { isActive: nextActive, is_active: nextActive }, tenantHeader);
       // Optimistic update
-      setUsers(prev => prev.map(u => u.id === user.id ? { ...u, isActive: !u.isActive } : u));
+      setUsers(prev => prev.map(u => u.id === user.id ? { ...u, isActive: nextActive } : u));
     } catch (err) {
       alert('Lỗi cập nhật trạng thái: ' + err.message);
       loadUsers();
@@ -118,6 +153,7 @@ export default function UsersPage() {
   }, [users]);
 
   const ROLE_LABELS = {
+    SUPER_ADMIN: { label: 'Quản trị nền tảng', icon: ShieldAlert, colorClass: 'ADMIN' },
     ADMIN: { label: 'Quản trị viên', icon: ShieldAlert, colorClass: 'ADMIN' },
     CSKH_STAFF: { label: 'CSKH Staff', icon: Headphones, colorClass: 'CSKH_STAFF' },
     STORE_MANAGER: { label: 'Quản lý cửa hàng', icon: Store, colorClass: 'STORE_MANAGER' }
@@ -215,6 +251,20 @@ export default function UsersPage() {
         </div>
 
         <div className="users-filter-group">
+          {isSuperAdmin && (
+            <select
+              className="input"
+              aria-label="Lọc theo Tenant"
+              value={selectedTenantId}
+              onChange={(e) => setSelectedTenantId(e.target.value)}
+              style={{ minWidth: '180px' }}
+            >
+              <option value="">Tenant hiện tại</option>
+              {tenants.map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+          )}
           <select 
             className="input"
             value={roleFilter}
@@ -454,6 +504,23 @@ export default function UsersPage() {
                   />
                 </div>
               </div>
+
+              {isSuperAdmin && (
+                <div style={{ marginBottom: '16px' }}>
+                  <label className="label" style={{ marginBottom: '6px' }}>Thuộc Tenant</label>
+                  <select
+                    className="input"
+                    aria-label="Chọn Tenant cho người dùng"
+                    value={targetTenantId || selectedTenantId}
+                    onChange={(e) => setTargetTenantId(e.target.value)}
+                  >
+                    <option value="">-- Tenant hiện tại --</option>
+                    {tenants.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.planTier ?? t.plan_tier ?? 'FREE'})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div style={{ marginBottom: '24px' }}>
                 <label className="label" style={{ marginBottom: '8px' }}>Chọn Vai Trò (Role)</label>

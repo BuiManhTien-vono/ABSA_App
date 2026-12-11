@@ -35,6 +35,23 @@ public class TicketController(ITicketService ticketService) : ControllerBase
         return Ok(ticket);
     }
 
+    [HttpPost]
+    [ProducesResponseType(typeof(TicketDetailDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreateTicket([FromBody] CreateTicketRequest request)
+    {
+        try
+        {
+            var created = await ticketService.CreateTicketAsync(request);
+            return CreatedAtAction(nameof(GetTicketById), new { id = created.Id }, created);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { detail = ex.Message });
+        }
+    }
+
     [HttpPut("{id:guid}/assign")]
     [ProducesResponseType(typeof(TicketDetailDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

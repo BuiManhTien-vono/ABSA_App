@@ -8,6 +8,7 @@ public interface ITicketService
     Task<PagedResult<TicketListDto>> GetTicketsAsync(
         int page, int pageSize, string? status, string? priority, Guid? assignedToUserId);
     Task<TicketDetailDto?> GetTicketByIdAsync(Guid id);
+    Task<TicketDetailDto> CreateTicketAsync(CreateTicketRequest request);
     Task<TicketDetailDto?> AssignTicketAsync(Guid id, Guid userId);
     Task<TicketDetailDto?> UpdateTicketStatusAsync(Guid id, string status);
     Task<TicketDetailDto?> ResolveTicketAsync(Guid id, string resolutionNotes);

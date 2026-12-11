@@ -1,4 +1,5 @@
 using HigenAbsa.Modules.Engagement.Infrastructure;
+using HigenAbsa.SharedKernel.Contracts;
 using HigenAbsa.SharedKernel.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -69,6 +70,7 @@ public sealed class DelayedReplyDispatchWorker(
             using var tenantCtx = AmbientTenantContext.Use(group.Key);
             using var tenantScope = scopeFactory.CreateScope();
             var db = tenantScope.ServiceProvider.GetRequiredService<EngagementDbContext>();
+            var reviewLookup = tenantScope.ServiceProvider.GetService<IReviewLookupContract>();
             var ids = group.Select(x => x.Id).ToList();
 
             var responses = await db.ReviewResponses
@@ -85,6 +87,13 @@ public sealed class DelayedReplyDispatchWorker(
             }
 
             await db.SaveChangesAsync(ct);
+            if (reviewLookup != null)
+            {
+                foreach (var resp in responses)
+                {
+                    await reviewLookup.MarkReviewRepliedAsync(resp.ReviewId, ct);
+                }
+            }
             totalDispatched += responses.Count;
         }
 

@@ -164,6 +164,7 @@ public sealed class FakeStoreLookup : IStoreLookupContract
 public sealed class FakeReviewLookup : IReviewLookupContract
 {
     public Dictionary<Guid, ReviewContractDto> Reviews { get; } = [];
+    public List<Guid> RepliedReviewIds { get; } = [];
     public int GetByIdCalls { get; private set; }
     public int GetByIdsCalls { get; private set; }
 
@@ -190,6 +191,12 @@ public sealed class FakeReviewLookup : IReviewLookupContract
     public Task<int> GetCountByDateRangeAsync(DateTime? from, DateTime? to, CancellationToken cancellationToken = default)
     {
         return Task.FromResult(Reviews.Count);
+    }
+
+    public Task MarkReviewRepliedAsync(Guid reviewId, CancellationToken cancellationToken = default)
+    {
+        RepliedReviewIds.Add(reviewId);
+        return Task.CompletedTask;
     }
 }
 

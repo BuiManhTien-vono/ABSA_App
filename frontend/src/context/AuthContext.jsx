@@ -45,6 +45,8 @@ export function AuthProvider({ children }) {
       storage.removeItem('absa_refresh_token');
       storage.removeItem('absa_user');
     }
+    localStorage.removeItem('absa_notifications_data');
+    localStorage.removeItem('absa_notifications_unread_count');
     setUser(null);
   };
 

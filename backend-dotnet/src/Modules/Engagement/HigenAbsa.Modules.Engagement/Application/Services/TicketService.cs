@@ -5,6 +5,7 @@ using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Common;
 using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Domain;
 using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Engagement.Application.Services;
@@ -35,14 +36,18 @@ public class TicketService(
         if (assignedToUserId.HasValue)
             query = query.Where(t => t.AssignedToUserId == assignedToUserId.Value);
 
-        var totalItems = await query.CountAsync();
-
-        var tickets = await query
+        var paged = await query
             .OrderByDescending(t => t.CreatedAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
+            .Select(t => new { Ticket = t, Total = query.Count() })
             .ToListAsync();
 
+        var totalItems = paged.Count > 0
+            ? paged[0].Total
+            : (page > 1 ? await query.CountAsync() : 0);
+
+        var tickets = paged.Select(x => x.Ticket).ToList();
         var reviewIds = tickets.Select(t => t.ReviewId).Distinct().ToList();
         var assigneeIds = tickets
             .Where(t => t.AssignedToUserId.HasValue)
@@ -50,8 +55,8 @@ public class TicketService(
             .Distinct()
             .ToList();
 
-        var reviewsById = await reviewLookup.GetByIdsAsync(reviewIds);
-        var usersById = await userLookup.GetByIdsAsync(assigneeIds);
+        var reviewsById = reviewIds.Count > 0 ? await reviewLookup.GetByIdsAsync(reviewIds) : [];
+        var usersById = assigneeIds.Count > 0 ? await userLookup.GetByIdsAsync(assigneeIds) : [];
 
         var items = new List<TicketListDto>(tickets.Count);
         foreach (var t in tickets)
@@ -67,8 +72,9 @@ public class TicketService(
                 ReviewId = t.ReviewId,
                 ReviewComment = review?.ReviewText ?? t.Description,
                 ReviewRating = (byte)(review?.Rating ?? 1),
-                CustomerName = t.CustomerName,
+                CustomerName = t.CustomerName ?? review?.CustomerName,
                 AssignedToName = assignedToName,
+                StoreName = review?.StoreName,
                 Priority = t.Priority,
                 Status = t.Status,
                 CreatedAt = t.CreatedAt,
@@ -80,6 +86,56 @@ public class TicketService(
         }
 
         return new PagedResult<TicketListDto>(items, totalItems, page, pageSize);
+    }
+
+    public async Task<TicketDetailDto> CreateTicketAsync(CreateTicketRequest request)
+    {
+        var review = await reviewLookup.GetByIdAsync(request.ReviewId)
+            ?? throw new KeyNotFoundException($"Review '{request.ReviewId}' not found.");
+
+        if (await db.Tickets.AnyAsync(t => t.ReviewId == request.ReviewId))
+            throw new InvalidOperationException($"A ticket already exists for review '{request.ReviewId}'.");
+
+        var now = DateTimeOffset.UtcNow;
+        var priority = !string.IsNullOrWhiteSpace(request.Priority)
+            ? request.Priority.Trim().ToUpperInvariant()
+            : TicketPriorityPolicy.FromRating(review.Rating);
+
+        var ticket = new Ticket
+        {
+            Id = Guid.NewGuid(),
+            ReviewId = review.ReviewId,
+            StoreId = review.StoreId,
+            CustomerName = string.IsNullOrWhiteSpace(request.CustomerName)
+                ? (review.CustomerName ?? "Khách hàng")
+                : request.CustomerName.Trim(),
+            CustomerPhone = request.CustomerPhone?.Trim(),
+            Title = request.Title.Trim(),
+            Description = string.IsNullOrWhiteSpace(request.Description) ? review.ReviewText : request.Description.Trim(),
+            Priority = priority,
+            Status = "OPEN",
+            DueAt = TicketSlaPolicy.CalculateDueAt(priority, now),
+            IsSlaBreached = false,
+            CreatedAt = now
+        };
+
+        db.Tickets.Add(ticket);
+        await db.SaveChangesAsync();
+
+        if (notificationService != null)
+        {
+            await notificationService.CreateAndDispatchAsync(
+                userId: null,
+                storeId: ticket.StoreId,
+                type: "TICKET_CREATED",
+                severity: ticket.Priority is "URGENT" or "HIGH" ? "WARNING" : "INFO",
+                title: $"Ticket mới [{ticket.Priority}]: {ticket.Title}",
+                message: $"Ticket CSKH vừa được tạo cho khách hàng {ticket.CustomerName}.",
+                referenceId: ticket.Id,
+                referenceType: "TICKET");
+        }
+
+        return (await GetTicketByIdAsync(ticket.Id))!;
     }
 
     public async Task<TicketDetailDto?> GetTicketByIdAsync(Guid id)

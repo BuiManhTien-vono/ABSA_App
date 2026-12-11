@@ -150,6 +150,26 @@ function getConnectedStoreNames() {
   return names;
 }
 
+function mapTicketDto(t) {
+  return {
+    ...t,
+    customerName: t.customerName ?? t.customer_name ?? '',
+    reviewId: t.reviewId ?? t.review_id ?? null,
+    reviewRating: t.reviewRating ?? t.review_rating ?? 0,
+    reviewComment: t.reviewComment ?? t.review_comment ?? '',
+    productName: t.productName ?? t.product_name ?? '',
+    storeName: t.storeName ?? t.store_name ?? '',
+    assignedToName: t.assignedToName ?? t.assigned_to_name ?? '',
+    createdAt: t.createdAt ?? t.created_at ?? null,
+    resolvedAt: t.resolvedAt ?? t.resolved_at ?? null,
+    resolutionNotes: t.resolutionNotes ?? t.resolution_notes ?? '',
+    dueAt: t.dueAt ?? t.due_at ?? null,
+    isSlaBreached: Boolean(t.isSlaBreached ?? t.is_sla_breached),
+    escalatedAt: t.escalatedAt ?? t.escalated_at ?? null,
+    aiAnalysis: t.aiAnalysis ?? t.ai_analysis ?? '',
+  };
+}
+
 function formatSlaCountdown(dueAt, isBreached, status) {
   if (status === 'RESOLVED' || status === 'CLOSED') return null;
   if (isBreached) return 'VI PHẠM SLA';
@@ -184,20 +204,15 @@ export default function TicketsPage() {
         ticketService.getStats().catch(() => null),
       ]);
       if (sRes) setServerStats(sRes);
-      const items = (tRes?.items || []).map((t) => ({
-        ...t,
-        dueAt: t.dueAt ?? t.due_at ?? null,
-        isSlaBreached: Boolean(t.isSlaBreached ?? t.is_sla_breached),
-        escalatedAt: t.escalatedAt ?? t.escalated_at ?? null,
-      }));
-      let rawItems = items.length > 0 ? items : DEFAULT_MOCK_TICKETS;
 
-      const connectedNames = getConnectedStoreNames();
-      if (connectedNames.length > 0) {
-        rawItems = rawItems.filter(t => connectedNames.includes(t.storeName));
+      let rawItems;
+      if (tRes && Array.isArray(tRes.items)) {
+        rawItems = tRes.items.map(mapTicketDto);
       } else {
-        // If 0 stores are connected, 0 tickets are shown!
-        rawItems = [];
+        const connectedNames = getConnectedStoreNames();
+        rawItems = connectedNames.length > 0
+          ? DEFAULT_MOCK_TICKETS.filter(t => connectedNames.includes(t.storeName))
+          : [];
       }
 
       setTickets(rawItems);
@@ -209,40 +224,58 @@ export default function TicketsPage() {
     }
   }
 
+  async function openTicketDetail(ticket) {
+    setSelectedTicket(ticket);
+    setResolutionNotes(ticket.resolutionNotes || '');
+    try {
+      const detail = await ticketService.getTicketById(ticket.id);
+      if (detail) {
+        const mapped = mapTicketDto(detail);
+        setSelectedTicket((prev) => (prev && prev.id === ticket.id ? { ...prev, ...mapped } : prev));
+        if (mapped.resolutionNotes) {
+          setResolutionNotes(mapped.resolutionNotes);
+        }
+      }
+    } catch {
+      // Keep list item details when offline or fallback mock is active
+    }
+  }
+
   async function handleResolve(e) {
     e.preventDefault();
     if (!selectedTicket || !resolutionNotes.trim()) return;
     try {
-      await ticketService.resolveTicket(selectedTicket.id, resolutionNotes).catch(() => null);
-      
+      await ticketService.resolveTicket(selectedTicket.id, resolutionNotes);
+
       // Update local state
       setTickets(prev => prev.map(t => t.id === selectedTicket.id ? { ...t, status: 'RESOLVED', resolutionNotes } : t));
       alert('Đã giải quyết ticket thành công!');
       setSelectedTicket(null);
       setResolutionNotes('');
     } catch (err) {
-      alert('Lỗi: ' + err.message);
+      alert('Lỗi: ' + (err?.message || 'Không thể giải quyết ticket'));
     }
   }
 
   async function handleStatusChange(ticketId, newStatus, e) {
     if (e) e.stopPropagation();
     try {
-      await ticketService.updateTicketStatus(ticketId, newStatus).catch(() => null);
+      await ticketService.updateStatus(ticketId, newStatus);
       setTickets(prev => prev.map(t => t.id === ticketId ? { ...t, status: newStatus } : t));
       if (selectedTicket?.id === ticketId) {
         setSelectedTicket(prev => prev ? { ...prev, status: newStatus } : null);
       }
     } catch (err) {
       console.error(err);
+      alert('Không thể cập nhật trạng thái: ' + (err?.message || 'Lỗi máy chủ'));
     }
   }
 
-  // Calculate live stats from tickets list
-  const openCount = tickets.filter(t => t.status === 'OPEN').length;
-  const inProgressCount = tickets.filter(t => t.status === 'IN_PROGRESS').length;
-  const resolvedCount = tickets.filter(t => t.status === 'RESOLVED').length;
-  const urgentCount = tickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH').length;
+  // Calculate live stats from server stats or tickets list
+  const openCount = serverStats?.open_count ?? serverStats?.openCount ?? tickets.filter(t => t.status === 'OPEN').length;
+  const inProgressCount = serverStats?.in_progress_count ?? serverStats?.inProgressCount ?? tickets.filter(t => t.status === 'IN_PROGRESS').length;
+  const resolvedCount = serverStats?.resolved_count ?? serverStats?.resolvedCount ?? tickets.filter(t => t.status === 'RESOLVED').length;
+  const urgentCount = serverStats?.urgent_count ?? serverStats?.urgentCount ?? tickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH').length;
   const slaBreachedCount = serverStats?.sla_breached_count ?? serverStats?.slaBreachedCount ?? tickets.filter(t => t.isSlaBreached).length;
 
   const statCards = [
@@ -341,7 +374,7 @@ export default function TicketsPage() {
                         key={t.id}
                         className="kanban-card"
                         style={{ animationDelay: `${idx * 40}ms` }}
-                        onClick={() => setSelectedTicket(t)}
+                        onClick={() => openTicketDetail(t)}
                       >
                         <div className="kanban-card__priority">
                           <span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span>
@@ -398,7 +431,7 @@ export default function TicketsPage() {
                 <tr><td colSpan={7}><div className="empty-state">Không có ticket nào.</div></td></tr>
               ) : (
                 filteredTickets.map((t) => (
-                  <tr key={t.id} onClick={() => setSelectedTicket(t)} style={{ cursor: 'pointer' }}>
+                  <tr key={t.id} onClick={() => openTicketDetail(t)} style={{ cursor: 'pointer' }}>
                     <td className="tickets-table__customer">{t.customerName || 'Khách hàng'}</td>
                     <td>
                       <div style={{ fontWeight: 600, color: 'var(--surface-900)' }}>{t.productName}</div>
@@ -408,7 +441,16 @@ export default function TicketsPage() {
                       <span style={{ color: '#f59e0b', fontWeight: 700, marginRight: 4 }}>{'⭐'.repeat(t.reviewRating || 0)}</span>
                       "{t.reviewComment}"
                     </td>
-                    <td><span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span></td>
+                    <td>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                        <span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span>
+                        {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status) && (
+                          <span className={`badge ${t.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`} style={{ fontSize: 10 }}>
+                            {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status)}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td>
                       <select 
                         className="customer-risk-select"
@@ -426,7 +468,7 @@ export default function TicketsPage() {
                       {t.assignedToName || 'Chưa gán'}
                     </td>
                     <td className="tickets-table__actions" onClick={(e) => e.stopPropagation()}>
-                      <button className="btn btn--primary btn--sm" onClick={() => setSelectedTicket(t)}>Xử lý Ticket</button>
+                      <button className="btn btn--primary btn--sm" onClick={() => openTicketDetail(t)}>Xử lý Ticket</button>
                     </td>
                   </tr>
                 ))
@@ -454,8 +496,23 @@ export default function TicketsPage() {
               <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                 <span className={`badge ${PRIORITY_BADGE[selectedTicket.priority] || 'badge--muted'}`}>{selectedTicket.priority}</span>
                 <span className={`badge ${STATUS_BADGE[selectedTicket.status] || 'badge--muted'}`}>{selectedTicket.status}</span>
+                {formatSlaCountdown(selectedTicket.dueAt, selectedTicket.isSlaBreached, selectedTicket.status) && (
+                  <span className={`badge ${selectedTicket.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`}>
+                    {formatSlaCountdown(selectedTicket.dueAt, selectedTicket.isSlaBreached, selectedTicket.status)}
+                  </span>
+                )}
+                {selectedTicket.escalatedAt && (
+                  <span className="badge badge--urgent" title={selectedTicket.escalatedAt}>
+                    Đã leo thang SLA
+                  </span>
+                )}
                 <span style={{ fontSize: 12, color: 'var(--surface-500)', alignSelf: 'center', fontWeight: 600 }}>🏬 {selectedTicket.storeName}</span>
               </div>
+              {selectedTicket.dueAt && (
+                <div style={{ fontSize: 12, color: 'var(--surface-500)', marginBottom: 4 }}>
+                  Hạn SLA: <strong>{new Date(selectedTicket.dueAt).toLocaleString('vi-VN')}</strong>
+                </div>
+              )}
               <div style={{ fontSize: 13, color: 'var(--surface-800)', marginBottom: 4 }}>
                 Khách hàng: <strong>{selectedTicket.customerName}</strong> · Sản phẩm: <strong>{selectedTicket.productName}</strong>
               </div>

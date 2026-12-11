@@ -1,5 +1,5 @@
 // src/pages/OverviewPage.jsx - HIGEN-ABSA 2.0 Aspect Intelligence Studio
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import {
   CartesianGrid,
   Cell,
@@ -39,6 +39,7 @@ import AspectMatrix from '../components/AspectMatrix';
 import AiInsightCard from '../components/AiInsightCard';
 import KeywordCloudWidget from '../components/KeywordCloudWidget';
 import { getAspectLabel } from '../utils/aspectMapper';
+import { AuthContext } from '../context/auth';
 import './OverviewPage.css';
 
 const PLATFORM_COLORS = {
@@ -70,6 +71,8 @@ function TrendTooltip({ active, payload, label }) {
 }
 
 export default function OverviewPage() {
+  const user = useContext(AuthContext)?.user;
+  const canExport = user?.role !== 'CSKH_STAFF';
   const [isPaused, setIsPaused] = useState(false);
   const [kpi, setKpi] = useState(null);
   const [trendData, setTrendData] = useState([]);
@@ -82,6 +85,8 @@ export default function OverviewPage() {
   const [sentimentFilter, setSentimentFilter] = useState('ALL');
   const [storesList, setStoresList] = useState([]);
   const [selectedStoreId, setSelectedStoreId] = useState('');
+  const [exportFrom, setExportFrom] = useState('');
+  const [exportTo, setExportTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
 
@@ -258,25 +263,37 @@ export default function OverviewPage() {
             Phân tích File Excel Đánh giá
           </button>
 
-          <button
-            className="overview-hero-excel-btn"
-            type="button"
-            style={{ background: '#0f766e', borderColor: '#0d9488' }}
-            onClick={() => reportService.downloadExport('xlsx', { storeId: selectedStoreId || undefined }).catch((err) => alert(err.message))}
-          >
-            <Download size={15} />
-            Xuất Excel BI
-          </button>
+          {canExport && (
+            <>
+              <button
+                className="overview-hero-excel-btn"
+                type="button"
+                style={{ background: '#0f766e', borderColor: '#0d9488' }}
+                onClick={() => reportService.downloadExport('xlsx', {
+                  storeId: selectedStoreId || undefined,
+                  from: exportFrom || undefined,
+                  to: exportTo || undefined,
+                }).catch((err) => alert(err.message))}
+              >
+                <Download size={15} />
+                Xuất Excel BI
+              </button>
 
-          <button
-            className="overview-hero-excel-btn"
-            type="button"
-            style={{ background: '#b91c1c', borderColor: '#dc2626' }}
-            onClick={() => reportService.downloadExport('pdf', { storeId: selectedStoreId || undefined }).catch((err) => alert(err.message))}
-          >
-            <FileText size={15} />
-            Xuất PDF
-          </button>
+              <button
+                className="overview-hero-excel-btn"
+                type="button"
+                style={{ background: '#b91c1c', borderColor: '#dc2626' }}
+                onClick={() => reportService.downloadExport('pdf', {
+                  storeId: selectedStoreId || undefined,
+                  from: exportFrom || undefined,
+                  to: exportTo || undefined,
+                }).catch((err) => alert(err.message))}
+              >
+                <FileText size={15} />
+                Xuất PDF
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -322,6 +339,27 @@ export default function OverviewPage() {
               </option>
             ))}
           </select>
+
+          {canExport && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginLeft: 8 }}>
+              <CalendarDays size={15} className="text-slate-500" />
+              <input
+                type="date"
+                aria-label="Từ ngày xuất báo cáo"
+                value={exportFrom}
+                onChange={(e) => setExportFrom(e.target.value)}
+                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+              />
+              <span style={{ fontSize: '0.8rem', color: '#64748b' }}>đến</span>
+              <input
+                type="date"
+                aria-label="Đến ngày xuất báo cáo"
+                value={exportTo}
+                onChange={(e) => setExportTo(e.target.value)}
+                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+              />
+            </div>
+          )}
         </div>
 
         {selectedStoreId && (

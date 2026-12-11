@@ -41,4 +41,19 @@ public class InferenceLookupService(InferenceDbContext db) : IInferenceLookupCon
         foreach (var row in rows) result.TryAdd(row.ReviewId, row);
         return result;
     }
+
+    public async Task<IReadOnlyList<Guid>> GetReviewIdsByKeywordAsync(
+        string keyword, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(keyword))
+            return [];
+
+        var term = keyword.Trim().ToLowerInvariant();
+        return await db.ReviewKeywords
+            .AsNoTracking()
+            .Where(k => k.Keyword.ToLower().Contains(term))
+            .Select(k => k.ReviewId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+    }
 }

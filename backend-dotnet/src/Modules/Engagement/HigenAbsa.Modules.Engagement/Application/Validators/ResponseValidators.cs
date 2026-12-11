@@ -130,3 +130,4 @@ public sealed class SendResponseRequestValidator : AbstractValidator<SendRespons
             .MaximumLength(500).WithMessage("ResponseText cannot exceed 500 characters.");
     }
 }
+

@@ -18,3 +18,4 @@ public sealed class SecurityTenantDirectoryService(SecurityDbContext db) : ITena
         return ids.Count > 0 ? ids : [TenantConstants.DefaultTenantId];
     }
 }
+

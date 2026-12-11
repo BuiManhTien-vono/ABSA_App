@@ -18,6 +18,7 @@ import ShopeeProductDetailPage from './pages/ShopeeProductDetailPage';
 import TemplatesPage from './pages/TemplatesPage';
 import TicketsPage from './pages/TicketsPage';
 import UsersPage from './pages/UsersPage';
+import TenantsPage from './pages/TenantsPage';
 import SettingsPage from './pages/SettingsPage';
 import NotificationsPage from './pages/NotificationsPage';
 import MainLayout from './components/layout/MainLayout';
@@ -84,6 +85,14 @@ export default function App() {
                 element={(
                   <RequireRole allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
                     <UsersPage />
+                  </RequireRole>
+                )}
+              />
+              <Route
+                path="/tenants"
+                element={(
+                  <RequireRole allowedRoles={['SUPER_ADMIN']}>
+                    <TenantsPage />
                   </RequireRole>
                 )}
               />

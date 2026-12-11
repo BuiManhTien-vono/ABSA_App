@@ -433,6 +433,9 @@ public class ResponseService(
         db.ReviewResponses.Add(response);
         await db.SaveChangesAsync();
 
+        if (reviewLookup != null)
+            await reviewLookup.MarkReviewRepliedAsync(reviewId);
+
         var user = await userLookup.GetByIdAsync(userId);
 
         return new ReviewResponseItemDto
@@ -460,6 +463,9 @@ public class ResponseService(
         response.SentAt = DateTimeOffset.UtcNow;
         response.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync();
+
+        if (reviewLookup != null)
+            await reviewLookup.MarkReviewRepliedAsync(response.ReviewId);
 
         var user = await userLookup.GetByIdAsync(userId);
         return new ReviewResponseItemDto

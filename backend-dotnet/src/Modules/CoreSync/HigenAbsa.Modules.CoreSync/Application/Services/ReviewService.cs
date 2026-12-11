@@ -13,7 +13,8 @@ public interface IReviewService
         int page, int pageSize,
         Guid? storeId, Guid? productId,
         byte? rating, string? sentiment,
-        string? status, string? search);
+        string? status, string? search,
+        bool includeMixed = false);
     Task<ReviewDetailDto?> GetReviewByIdAsync(Guid id);
     Task<ReviewListDto?> UpdateReviewStatusAsync(Guid id, string status);
 }
@@ -24,7 +25,8 @@ public class ReviewService(CoreSyncDbContext db, IInferenceLookupContract infere
         int page, int pageSize,
         Guid? storeId, Guid? productId,
         byte? rating, string? sentiment,
-        string? status, string? search)
+        string? status, string? search,
+        bool includeMixed = false)
     {
         if (rating.HasValue && (rating.Value < 1 || rating.Value > 5))
             throw new ArgumentOutOfRangeException(nameof(rating), "Rating must be between 1 and 5.");
@@ -53,20 +55,27 @@ public class ReviewService(CoreSyncDbContext db, IInferenceLookupContract infere
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.ToLower();
+            var keywordMatchIds = await inferenceLookup.GetReviewIdsByKeywordAsync(search);
             query = query.Where(r =>
                 (r.CommentText != null && r.CommentText.ToLower().Contains(term)) ||
-                r.PlatformReviewId.ToLower().Contains(term));
+                r.PlatformReviewId.ToLower().Contains(term) ||
+                keywordMatchIds.Contains(r.Id));
         }
 
         if (!string.IsNullOrWhiteSpace(sentiment))
         {
+            var normalizedSentiment = sentiment.Trim().ToUpperInvariant();
             var allReviews = await query.OrderByDescending(r => r.ReviewCreatedAt).ToListAsync();
             var allAnalyses = await inferenceLookup.GetAnalysesByReviewIdsAsync(allReviews.Select(r => r.Id));
             var filteredItems = new List<ReviewListDto>();
             foreach (var r in allReviews)
             {
                 allAnalyses.TryGetValue(r.Id, out var analysis);
-                if (analysis?.OverallSentiment == sentiment.ToUpper())
+                var overall = analysis?.OverallSentiment?.ToUpperInvariant();
+                bool matches = includeMixed && normalizedSentiment == "NEG"
+                    ? (overall == "NEG" || overall == "MIXED")
+                    : overall == normalizedSentiment;
+                if (matches)
                 {
                     filteredItems.Add(new ReviewListDto
                     {
