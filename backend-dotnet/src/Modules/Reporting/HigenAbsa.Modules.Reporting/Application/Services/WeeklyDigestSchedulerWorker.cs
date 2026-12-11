@@ -1,5 +1,6 @@
 using HigenAbsa.Modules.Reporting.Application.DTOs;
 using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Tenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -7,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace HigenAbsa.Modules.Reporting.Application.Services;
 
 /// <summary>
-/// P2-RPT-02: Lập lịch tự động tổng hợp và gửi báo cáo BI tuần qua Email vào 08:00 sáng Thứ 2 (UTC+7).
+/// P2-RPT-02: Lập lịch tự động tổng hợp và gửi báo cáo BI tuần qua Email (đa Tenant, hỗ trợ cấu hình DayOfWeek, UTC+7).
 /// </summary>
 public sealed class WeeklyDigestSchedulerWorker(
     IServiceScopeFactory scopeFactory,
@@ -58,12 +59,15 @@ public sealed class WeeklyDigestSchedulerWorker(
     {
         var vnOffset = TimeSpan.FromHours(7);
         var nowVn = nowUtc.ToOffset(vnOffset);
-        int daysUntilMonday = ((int)DayOfWeek.Monday - (int)nowVn.DayOfWeek + 7) % 7;
+        var targetDay = Enum.TryParse<DayOfWeek>(options.DayOfWeek, ignoreCase: true, out var parsed)
+            ? parsed
+            : DayOfWeek.Monday;
+        int daysUntilTarget = ((int)targetDay - (int)nowVn.DayOfWeek + 7) % 7;
         var candidate = new DateTimeOffset(
             nowVn.Year, nowVn.Month, nowVn.Day,
             Math.Clamp(options.Hour, 0, 23),
             Math.Clamp(options.Minute, 0, 59),
-            0, vnOffset).AddDays(daysUntilMonday);
+            0, vnOffset).AddDays(daysUntilTarget);
 
         if (candidate <= nowVn)
             candidate = candidate.AddDays(7);
@@ -73,49 +77,69 @@ public sealed class WeeklyDigestSchedulerWorker(
 
     public async Task<int> SendWeeklyDigestAsync(DateTimeOffset nowUtc, CancellationToken ct = default)
     {
-        using var scope = scopeFactory.CreateScope();
-        var exportService = scope.ServiceProvider.GetRequiredService<IBiReportExportService>();
-        var emailSender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
-        var userLookup = scope.ServiceProvider.GetService<IUserLookupContract>();
-
-        var recipients = options.RecipientEmails
-            .Where(e => !string.IsNullOrWhiteSpace(e))
-            .Select(e => e.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (recipients.Count == 0 && userLookup != null)
+        IReadOnlyList<Guid> activeTenantIds;
+        using (var dirScope = scopeFactory.CreateScope())
         {
-            var subscribers = await userLookup.GetActiveUsersByRolesAsync(["ADMIN", "STORE_MANAGER", "MANAGER"], ct);
-            recipients = subscribers.Select(u => u.Email).Where(e => !string.IsNullOrWhiteSpace(e)).Distinct().ToList();
+            var directory = dirScope.ServiceProvider.GetService<ITenantDirectoryContract>();
+            activeTenantIds = directory != null
+                ? await directory.GetActiveTenantIdsAsync(ct)
+                : [TenantConstants.DefaultTenantId];
         }
 
-        if (recipients.Count == 0)
-            return 0;
+        var configuredRecipients = options.RecipientEmails
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e.Trim())
+            .ToList();
 
         var fromDate = nowUtc.UtcDateTime.AddDays(-7);
         var toDate = nowUtc.UtcDateTime;
+        int totalSent = 0;
 
-        var xlsx = await exportService.ExportAsync("xlsx", fromDate, toDate, null, ct);
-        var pdf = await exportService.ExportAsync("pdf", fromDate, toDate, null, ct);
+        foreach (var tenantId in activeTenantIds.Distinct())
+        {
+            using var tenantCtx = AmbientTenantContext.Use(tenantId);
+            using var scope = scopeFactory.CreateScope();
+            var exportService = scope.ServiceProvider.GetRequiredService<IBiReportExportService>();
+            var emailSender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
+            var userLookup = scope.ServiceProvider.GetService<IUserLookupContract>();
 
-        var subject = $"[HIGEN-ABSA] Báo cáo Quản trị BI Tuần ({fromDate:dd/MM} - {toDate:dd/MM/yyyy})";
-        var body = $@"
+            var recipients = new HashSet<string>(configuredRecipients, StringComparer.OrdinalIgnoreCase);
+            if (userLookup != null)
+            {
+                var subscribers = await userLookup.GetActiveUsersByRolesAsync(["ADMIN", "STORE_MANAGER", "MANAGER"], ct);
+                foreach (var u in subscribers)
+                {
+                    if (!string.IsNullOrWhiteSpace(u.Email))
+                        recipients.Add(u.Email.Trim());
+                }
+            }
+
+            if (recipients.Count == 0)
+                continue;
+
+            var xlsx = await exportService.ExportAsync("xlsx", fromDate, toDate, null, ct);
+            var pdf = await exportService.ExportAsync("pdf", fromDate, toDate, null, ct);
+
+            var subject = $"[HIGEN-ABSA] Báo cáo Quản trị BI Tuần ({fromDate:dd/MM} - {toDate:dd/MM/yyyy})";
+            var body = $@"
 <h3>Báo cáo Quản trị BI Định kỳ Hàng tuần — HIGEN-ABSA</h3>
 <p>Kính gửi anh/chị,</p>
 <p>Hệ thống tự động tổng hợp dữ liệu đánh giá khách hàng và hiệu suất CSKH trong 7 ngày qua ({fromDate:dd/MM/yyyy} – {toDate:dd/MM/yyyy}).</p>
 <p>Vui lòng xem chi tiết trong 2 tệp đính kèm (.xlsx và .pdf).</p>";
 
-        await emailSender.SendAsync(
-            recipients,
-            subject,
-            body,
-            [
-                new EmailAttachment(xlsx.FileName, xlsx.ContentType, xlsx.Content),
-                new EmailAttachment(pdf.FileName, pdf.ContentType, pdf.Content)
-            ],
-            ct);
+            await emailSender.SendAsync(
+                recipients.ToList(),
+                subject,
+                body,
+                [
+                    new EmailAttachment(xlsx.FileName, xlsx.ContentType, xlsx.Content),
+                    new EmailAttachment(pdf.FileName, pdf.ContentType, pdf.Content)
+                ],
+                ct);
 
-        return recipients.Count;
+            totalSent += recipients.Count;
+        }
+
+        return totalSent;
     }
 }

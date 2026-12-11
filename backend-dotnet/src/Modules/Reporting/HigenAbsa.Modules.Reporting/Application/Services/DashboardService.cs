@@ -273,24 +273,47 @@ public class DashboardService(
         }).ToList();
     }
 
-    public Task<List<AspectSummaryDto>> GetAspectSummaryAsync(Guid? storeId = null)
+    public Task<List<AspectSummaryDto>> GetAspectSummaryAsync(
+        Guid? storeId = null,
+        int? maxItems = 15,
+        DateTime? dateFrom = null,
+        DateTime? dateTo = null)
     {
-        var cacheKey = $"dashboard:aspects:{db.CurrentTenantId:N}:{storeId}";
-        return GetOrCreateCachedAsync(cacheKey, () => ComputeAspectSummaryAsync(storeId));
+        var cacheKey = $"dashboard:aspects:{db.CurrentTenantId:N}:{storeId}:{maxItems}:{dateFrom:O}:{dateTo:O}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeAspectSummaryAsync(storeId, maxItems, dateFrom, dateTo));
     }
 
-    private async Task<List<AspectSummaryDto>> ComputeAspectSummaryAsync(Guid? storeId)
+    private async Task<List<AspectSummaryDto>> ComputeAspectSummaryAsync(
+        Guid? storeId,
+        int? maxItems,
+        DateTime? dateFrom,
+        DateTime? dateTo)
     {
         var query = from a in db.ReadAspects.AsNoTracking()
                     join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
-                    select new { a.MacroCategory, a.MicroAspect, a.Sentiment, r.StoreId };
+                    select new { a.MacroCategory, a.MicroAspect, a.Sentiment, r.StoreId, r.ReviewCreatedAt };
 
         if (storeId.HasValue)
         {
             query = query.Where(x => x.StoreId == storeId.Value);
         }
 
-        return await query
+        if (dateFrom.HasValue)
+        {
+            var fromOffset = new DateTimeOffset(DateTime.SpecifyKind(dateFrom.Value, DateTimeKind.Utc));
+            query = query.Where(x => x.ReviewCreatedAt >= fromOffset);
+        }
+
+        if (dateTo.HasValue)
+        {
+            var effectiveTo = dateTo.Value.TimeOfDay == TimeSpan.Zero
+                ? dateTo.Value.Date.AddDays(1).AddTicks(-1)
+                : dateTo.Value;
+            var toOffset = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
+            query = query.Where(x => x.ReviewCreatedAt <= toOffset);
+        }
+
+        var groupedQuery = query
             .GroupBy(a => new { a.MacroCategory, a.MicroAspect })
             .Select(g => new AspectSummaryDto
             {
@@ -301,9 +324,11 @@ public class DashboardService(
                 NeutralMentions = g.Count(x => x.Sentiment == "NEU"),
                 NegativeMentions = g.Count(x => x.Sentiment == "NEG")
             })
-            .OrderByDescending(a => a.TotalMentions)
-            .Take(15)
-            .ToListAsync();
+            .OrderByDescending(a => a.TotalMentions);
+
+        return maxItems.HasValue
+            ? await groupedQuery.Take(Math.Clamp(maxItems.Value, 1, 100)).ToListAsync()
+            : await groupedQuery.ToListAsync();
     }
 
     public Task<List<KeywordAnalyticsDto>> GetKeywordAnalyticsAsync(
@@ -356,7 +381,10 @@ public class DashboardService(
 
         if (to.HasValue)
         {
-            var toOffset = new DateTimeOffset(DateTime.SpecifyKind(to.Value, DateTimeKind.Utc));
+            var effectiveTo = to.Value.TimeOfDay == TimeSpan.Zero
+                ? to.Value.Date.AddDays(1).AddTicks(-1)
+                : to.Value;
+            var toOffset = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
             query = query.Where(x => x.ReviewCreatedAt <= toOffset);
         }
 

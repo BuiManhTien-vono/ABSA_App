@@ -7,7 +7,8 @@ public interface IExcelAnalysisService
     Task<ExcelAnalysisResultDto> ProcessExcelStreamAsync(
         Stream stream,
         string fileName,
-        bool saveToDb = true);
+        bool saveToDb = true,
+        Guid? storeId = null);
 
     byte[] GenerateSampleTemplateBytes();
 }

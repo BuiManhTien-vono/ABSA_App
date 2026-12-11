@@ -4,6 +4,7 @@ using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Application.Services;
 using HigenAbsa.Modules.Inference.Domain;
 using HigenAbsa.Modules.Inference.Infrastructure;
+using HigenAbsa.SharedKernel.Domain;
 using HigenAbsa.SharedKernel.Events;
 using HigenAbsa.SharedKernel.Tenancy;
 
@@ -110,15 +111,16 @@ public sealed class ReviewCreatedEventHandler(
                 integrationEvent.StoreId,
                 integrationEvent.Rating), cancellationToken);
 
-            if (pred.OverallSentiment.Label == "NEG")
+            if (pred.OverallSentiment.Label == "NEG" || integrationEvent.Rating <= 2)
             {
-                var priority = integrationEvent.Rating <= 1 ? "URGENT"
-                    : integrationEvent.Rating == 2 ? "HIGH"
-                    : "MEDIUM";
+                var priority = TicketPriorityPolicy.FromRating(integrationEvent.Rating);
+                var customerName = string.IsNullOrWhiteSpace(integrationEvent.CustomerName)
+                    ? "Khách hàng"
+                    : integrationEvent.CustomerName.Trim();
                 await eventBus.PublishAsync(new NegativeReviewDetectedIntegrationEvent(
                     integrationEvent.ReviewId,
                     integrationEvent.StoreId,
-                    "Khách hàng",
+                    customerName,
                     "",
                     $"Đánh giá tiêu cực {integrationEvent.Rating} sao",
                     integrationEvent.ReviewText,

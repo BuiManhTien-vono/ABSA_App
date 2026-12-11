@@ -5,26 +5,29 @@ using Microsoft.Extensions.Logging;
 using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Domain;
 using HigenAbsa.Modules.Inference.Infrastructure;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Inference.Application.Services;
 
+public sealed record PendingPredictionItem(PredictionResult Prediction, Guid TenantId);
+
 /// <summary>
 /// Hàng đợi lưu trữ kết quả suy luận AI bất đồng bộ dựa trên Bounded Channel&lt;T&gt;,
-/// thay thế cơ chế fire-and-forget Task.Run không an toàn.
+/// thay thế cơ chế fire-and-forget Task.Run không an toàn (bảo toàn TenantId).
 /// </summary>
 public interface IPredictionPersistenceQueue
 {
-    bool TryEnqueue(PredictionResult prediction);
+    bool TryEnqueue(PredictionResult prediction, Guid? tenantId = null);
     int PendingCount { get; }
 }
 
 public sealed class PredictionPersistenceQueue : IPredictionPersistenceQueue
 {
-    private readonly Channel<PredictionResult> _channel;
+    private readonly Channel<PendingPredictionItem> _channel;
 
     public PredictionPersistenceQueue(int capacity = 2048)
     {
-        _channel = Channel.CreateBounded<PredictionResult>(new BoundedChannelOptions(capacity)
+        _channel = Channel.CreateBounded<PendingPredictionItem>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
@@ -32,14 +35,17 @@ public sealed class PredictionPersistenceQueue : IPredictionPersistenceQueue
         });
     }
 
-    public ChannelReader<PredictionResult> Reader => _channel.Reader;
+    public ChannelReader<PendingPredictionItem> Reader => _channel.Reader;
 
     public int PendingCount => _channel.Reader.CanCount ? _channel.Reader.Count : 0;
 
-    public bool TryEnqueue(PredictionResult prediction)
+    public bool TryEnqueue(PredictionResult prediction, Guid? tenantId = null)
     {
         ArgumentNullException.ThrowIfNull(prediction);
-        return _channel.Writer.TryWrite(prediction);
+        var effectiveTenant = tenantId is Guid tid && tid != Guid.Empty
+            ? tid
+            : (AmbientTenantContext.CurrentTenantId ?? TenantConstants.DefaultTenantId);
+        return _channel.Writer.TryWrite(new PendingPredictionItem(prediction, effectiveTenant));
     }
 }
 
@@ -58,18 +64,20 @@ public sealed class PredictionPersistenceWorker(
     {
         logger.LogInformation("PredictionPersistenceWorker started.");
 
-        await foreach (var prediction in queue.Reader.ReadAllAsync(stoppingToken))
+        await foreach (var item in queue.Reader.ReadAllAsync(stoppingToken))
         {
-            await PersistWithRetryAsync(prediction, stoppingToken);
+            await PersistWithRetryAsync(item, stoppingToken);
         }
     }
 
-    private async Task PersistWithRetryAsync(PredictionResult prediction, CancellationToken ct)
+    private async Task PersistWithRetryAsync(PendingPredictionItem item, CancellationToken ct)
     {
+        var prediction = item.Prediction;
         for (int attempt = 1; attempt <= MaxRetries; attempt++)
         {
             try
             {
+                using var tenantCtx = AmbientTenantContext.Use(item.TenantId);
                 using var scope = scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<InferenceDbContext>();
 

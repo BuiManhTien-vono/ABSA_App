@@ -267,7 +267,10 @@ public class LazadaApiService(
                 await db.SaveChangesAsync();
 
                 await eventBus.PublishAsync(new ReviewCreatedIntegrationEvent(
-                    review.Id, store.Id, review.Rating, review.CommentText, review.ReviewCreatedAt));
+                    review.Id, store.Id, review.Rating, review.CommentText, review.ReviewCreatedAt)
+                {
+                    StoreName = store.StoreName
+                });
 
                 var analysis = await inferenceLookup.GetAnalysisByReviewIdAsync(review.Id);
 

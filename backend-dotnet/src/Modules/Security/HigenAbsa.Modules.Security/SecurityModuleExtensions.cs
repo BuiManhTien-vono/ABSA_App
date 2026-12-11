@@ -33,6 +33,7 @@ public static class SecurityModuleExtensions
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IUserLookupContract, SecurityUserLookupService>();
         services.AddScoped<ITenantQuotaContract, TenantQuotaService>();
+        services.AddScoped<ITenantDirectoryContract, SecurityTenantDirectoryService>();
 
         return services;
     }

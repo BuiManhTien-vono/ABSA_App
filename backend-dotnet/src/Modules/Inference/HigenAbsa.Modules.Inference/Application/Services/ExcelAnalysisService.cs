@@ -7,6 +7,8 @@ using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Application.DTOs;
 using HigenAbsa.Modules.Inference.Domain;
 using HigenAbsa.Modules.Inference.Infrastructure;
+using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Domain;
 using HigenAbsa.SharedKernel.Events;
 
 namespace HigenAbsa.Modules.Inference.Application.Services;
@@ -15,12 +17,16 @@ public class ExcelAnalysisService(
     IInferenceService inferenceService,
     InferenceDbContext db,
     IInMemoryEventBus eventBus,
-    ILogger<ExcelAnalysisService> logger) : IExcelAnalysisService
+    ILogger<ExcelAnalysisService> logger,
+    IReviewIngestionContract? reviewIngestion = null) : IExcelAnalysisService
 {
+    private static readonly Guid FallbackExcelStoreId = Guid.Parse("eeeeeeee-0000-0000-0000-000000000001");
+
     public async Task<ExcelAnalysisResultDto> ProcessExcelStreamAsync(
         Stream stream,
         string fileName,
-        bool saveToDb = true)
+        bool saveToDb = true,
+        Guid? storeId = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -74,18 +80,18 @@ public class ExcelAnalysisService(
             {
                 commentCol = i;
             }
-            else if (productCol == -1 && (colName == "title" || colName.Contains("sản phẩm") ||
-                                         colName.Contains("tên sp") ||
-                                         (colName.Contains("product") && !colName.Contains("_id")) ||
-                                         (colName.Contains("name") && !colName.Contains("user"))))
-            {
-                productCol = i;
-            }
             else if (customerCol == -1 && (colName.Contains("customer") || colName.Contains("khách hàng") ||
                                           colName.Contains("buyer") || colName.Contains("người mua") ||
                                           colName.Contains("user_name") || colName.Contains("username")))
             {
                 customerCol = i;
+            }
+            else if (productCol == -1 && (colName == "title" || colName.Contains("sản phẩm") ||
+                                         colName.Contains("tên sp") ||
+                                         (colName.Contains("product") && !colName.Contains("_id")) ||
+                                         (colName.Contains("name") && !colName.Contains("user") && !colName.Contains("customer"))))
+            {
+                productCol = i;
             }
             else if (ratingCol == -1 && (colName.Contains("rating") || colName.Contains("điểm") ||
                                         colName.Contains("sao") || colName.Contains("score") || colName.Contains("star")))
@@ -142,9 +148,11 @@ public class ExcelAnalysisService(
         var analyzedRows = new List<AnalyzedReviewRowDto>();
         var aspectMap = new Dictionary<string, (int Total, int Pos, int Neu, int Neg)>();
         int posCount = 0, neuCount = 0, negCount = 0;
-        var virtualStoreId = Guid.NewGuid();
+        Guid resolvedStoreId = storeId ?? FallbackExcelStoreId;
+        string? resolvedStoreName = null;
 
         var pendingReviewEvents = new List<ReviewCreatedIntegrationEvent>();
+        var pendingAnalyzedEvents = new List<ReviewAnalyzedIntegrationEvent>();
         var pendingNegativeEvents = new List<NegativeReviewDetectedIntegrationEvent>();
 
         for (int i = 0; i < extractedRows.Count; i++)
@@ -152,6 +160,8 @@ public class ExcelAnalysisService(
             var item = extractedRows[i];
             var pred = predictions[i];
             var reviewId = Guid.NewGuid();
+            Guid targetStoreId = storeId ?? FallbackExcelStoreId;
+            string? targetStoreName = null;
 
             switch (pred.OverallSentiment.Label.ToUpper())
             {
@@ -188,6 +198,22 @@ public class ExcelAnalysisService(
 
             if (saveToDb)
             {
+                if (reviewIngestion != null)
+                {
+                    var ingested = await reviewIngestion.IngestAsync(new IngestReviewRequest(
+                        storeId,
+                        null,
+                        item.Rating,
+                        item.CommentText,
+                        item.CustomerName,
+                        item.ProductName));
+                    reviewId = ingested.ReviewId;
+                    targetStoreId = ingested.StoreId;
+                    targetStoreName = ingested.StoreName;
+                    resolvedStoreId = ingested.StoreId;
+                    resolvedStoreName = ingested.StoreName;
+                }
+
                 db.ReviewAIAnalyses.Add(new ReviewAIAnalysis
                 {
                     ReviewId = reviewId,
@@ -227,15 +253,31 @@ public class ExcelAnalysisService(
                     });
                 }
 
-                // Queue events to publish AFTER SaveChangesAsync so ReviewCreatedEventHandler sees existing analysis
+                // Queue events to publish AFTER SaveChangesAsync so handlers see persisted analysis & review
                 pendingReviewEvents.Add(new ReviewCreatedIntegrationEvent(
-                    reviewId, virtualStoreId, item.Rating, item.CommentText, DateTimeOffset.UtcNow));
+                    reviewId, targetStoreId, item.Rating, item.CommentText, DateTimeOffset.UtcNow)
+                {
+                    CustomerName = item.CustomerName,
+                    ProductName = item.ProductName,
+                    StoreName = targetStoreName
+                });
 
-                if (pred.OverallSentiment.Label == "NEG")
+                pendingAnalyzedEvents.Add(new ReviewAnalyzedIntegrationEvent(
+                    reviewId,
+                    pred.OverallSentiment.Label,
+                    pred.OverallSentiment.Score,
+                    pred.Insight?.RootCause,
+                    pred.Insight?.SuggestedSellerResponse,
+                    targetStoreId,
+                    item.Rating));
+
+                if (pred.OverallSentiment.Label == "NEG" || item.Rating <= 2)
                 {
                     pendingNegativeEvents.Add(new NegativeReviewDetectedIntegrationEvent(
-                        reviewId, virtualStoreId, item.CustomerName ?? "Khách hàng", "",
-                        $"Khiếu nại Excel: {item.ProductName ?? "Sản phẩm"}", item.CommentText, "MEDIUM"));
+                        reviewId, targetStoreId, item.CustomerName ?? "Khách hàng", "",
+                        $"Khiếu nại Excel: {item.ProductName ?? "Sản phẩm"}",
+                        item.CommentText,
+                        TicketPriorityPolicy.FromRating(item.Rating)));
                 }
             }
         }
@@ -245,6 +287,9 @@ public class ExcelAnalysisService(
             await db.SaveChangesAsync();
 
             foreach (var ev in pendingReviewEvents)
+                await eventBus.PublishAsync(ev);
+
+            foreach (var ev in pendingAnalyzedEvents)
                 await eventBus.PublishAsync(ev);
 
             foreach (var ev in pendingNegativeEvents)
@@ -281,8 +326,8 @@ public class ExcelAnalysisService(
             PositivePercentage = total > 0 ? (float)Math.Round(100.0 * posCount / total, 1) : 0,
             NeutralPercentage = total > 0 ? (float)Math.Round(100.0 * neuCount / total, 1) : 0,
             NegativePercentage = total > 0 ? (float)Math.Round(100.0 * negCount / total, 1) : 0,
-            StoreId = virtualStoreId,
-            StoreName = $"Excel Import - {Path.GetFileNameWithoutExtension(fileName)}",
+            StoreId = resolvedStoreId,
+            StoreName = resolvedStoreName ?? $"Excel Import - {Path.GetFileNameWithoutExtension(fileName)}",
             TopAspects = topAspects,
             Reviews = analyzedRows
         };

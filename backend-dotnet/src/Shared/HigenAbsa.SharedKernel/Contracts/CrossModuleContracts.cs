@@ -94,6 +94,32 @@ public interface IReviewLookupContract
     }
 }
 
+public sealed record IngestReviewRequest(
+    Guid? StoreId,
+    string? StoreName,
+    int Rating,
+    string CommentText,
+    string? CustomerName = null,
+    string? ProductName = null,
+    string? PlatformReviewId = null,
+    DateTimeOffset? ReviewCreatedAt = null);
+
+public sealed record IngestedReviewResult(
+    Guid ReviewId,
+    Guid StoreId,
+    string StoreName,
+    string? CustomerName = null,
+    string? ProductName = null);
+
+/// <summary>
+/// Hợp đồng cho phép luồng ingest ngoài CoreSync (Excel upload) lưu bản ghi Review thật vào coresync.Reviews
+/// để đồng bộ Dashboard, Word Cloud, Review Feed và phân quyền Store theo Tenant.
+/// </summary>
+public interface IReviewIngestionContract
+{
+    Task<IngestedReviewResult> IngestAsync(IngestReviewRequest request, CancellationToken cancellationToken = default);
+}
+
 public sealed record InferenceSummaryContractDto(
     Guid ReviewId,
     string OverallSentiment,

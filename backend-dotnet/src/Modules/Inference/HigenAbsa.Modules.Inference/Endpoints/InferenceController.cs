@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Application.DTOs;
 using HigenAbsa.Modules.Inference.Application.Services;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Inference.Endpoints;
 
@@ -19,7 +20,8 @@ public class InferenceController(
     IInferenceService service,
     IServiceScopeFactory scopeFactory,
     ILogger<InferenceController> logger,
-    IPredictionPersistenceQueue? persistenceQueue = null) : ControllerBase
+    IPredictionPersistenceQueue? persistenceQueue = null,
+    ITenantProvider? tenantProvider = null) : ControllerBase
 {
     private readonly IServiceScopeFactory _scopeFactory = scopeFactory;
 
@@ -220,6 +222,7 @@ public class InferenceController(
     public async Task<IActionResult> UploadExcelReviewFile(
         IFormFile file,
         [FromQuery] bool saveToDb = true,
+        [FromQuery] Guid? storeId = null,
         [FromServices] IExcelAnalysisService excelService = null!)
     {
         if (file == null || file.Length == 0)
@@ -236,8 +239,12 @@ public class InferenceController(
         try
         {
             using var stream = file.OpenReadStream();
-            var result = await excelService.ProcessExcelStreamAsync(stream, file.FileName, saveToDb);
+            var result = await excelService.ProcessExcelStreamAsync(stream, file.FileName, saveToDb, storeId);
             return Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { detail = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -321,7 +328,11 @@ public class InferenceController(
     {
         if (persistenceQueue != null)
         {
-            if (!persistenceQueue.TryEnqueue(prediction))
+            var tenantId = tenantProvider?.CurrentTenantId
+                ?? HttpContext?.RequestServices.GetService<ITenantProvider>()?.CurrentTenantId
+                ?? AmbientTenantContext.CurrentTenantId;
+
+            if (!persistenceQueue.TryEnqueue(prediction, tenantId))
             {
                 logger.LogWarning("Prediction persistence queue rejected item (full/closed).");
             }

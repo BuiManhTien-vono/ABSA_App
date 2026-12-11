@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using HigenAbsa.Modules.Engagement.Application.DTOs;
 using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Common;
 using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Engagement.Application.Services;
 
@@ -13,7 +15,8 @@ public class TicketService(
     IStoreLookupContract storeLookup,
     IReviewLookupContract reviewLookup,
     IInferenceLookupContract inferenceLookup,
-    INotificationService? notificationService = null) : ITicketService
+    INotificationService? notificationService = null,
+    IServiceScopeFactory? scopeFactory = null) : ITicketService
 {
     public async Task<PagedResult<TicketListDto>> GetTicketsAsync(
         int page, int pageSize, string? status, string? priority, Guid? assignedToUserId)
@@ -258,17 +261,61 @@ public class TicketService(
 
     public async Task<int> EscalateOverdueTicketsAsync(DateTimeOffset nowUtc, CancellationToken ct = default)
     {
-        var overdueTickets = await db.Tickets
+        var overdueRefs = await db.Tickets
+            .IgnoreQueryFilters()
+            .AsNoTracking()
             .Where(t => (t.Status == "OPEN" || t.Status == "IN_PROGRESS")
                 && !t.IsSlaBreached
                 && t.DueAt != null
                 && t.DueAt < nowUtc)
+            .Select(t => new { t.Id, t.TenantId })
             .ToListAsync(ct);
 
-        if (overdueTickets.Count == 0)
+        if (overdueRefs.Count == 0)
             return 0;
 
-        foreach (var ticket in overdueTickets)
+        int totalEscalated = 0;
+        foreach (var tenantGroup in overdueRefs.GroupBy(x => x.TenantId))
+        {
+            using var tenantCtx = AmbientTenantContext.Use(tenantGroup.Key);
+            var ids = tenantGroup.Select(x => x.Id).ToList();
+
+            if (scopeFactory != null)
+            {
+                using var tenantScope = scopeFactory.CreateScope();
+                var tenantDb = tenantScope.ServiceProvider.GetRequiredService<EngagementDbContext>();
+                var tenantNotifier = tenantScope.ServiceProvider.GetService<INotificationService>();
+                totalEscalated += await EscalateTenantTicketsAsync(tenantDb, tenantNotifier, ids, nowUtc, useIgnoreFilters: false, ct);
+            }
+            else
+            {
+                totalEscalated += await EscalateTenantTicketsAsync(db, notificationService, ids, nowUtc, useIgnoreFilters: true, ct);
+            }
+        }
+
+        return totalEscalated;
+    }
+
+    private static async Task<int> EscalateTenantTicketsAsync(
+        EngagementDbContext targetDb,
+        INotificationService? targetNotifier,
+        List<Guid> ticketIds,
+        DateTimeOffset nowUtc,
+        bool useIgnoreFilters,
+        CancellationToken ct)
+    {
+        IQueryable<Ticket> query = useIgnoreFilters
+            ? targetDb.Tickets.IgnoreQueryFilters()
+            : targetDb.Tickets;
+
+        var tickets = await query
+            .Where(t => ticketIds.Contains(t.Id) && !t.IsSlaBreached)
+            .ToListAsync(ct);
+
+        if (tickets.Count == 0)
+            return 0;
+
+        foreach (var ticket in tickets)
         {
             ticket.IsSlaBreached = true;
             ticket.EscalatedAt = nowUtc;
@@ -276,13 +323,13 @@ public class TicketService(
             ticket.UpdatedAt = nowUtc;
         }
 
-        await db.SaveChangesAsync(ct);
+        await targetDb.SaveChangesAsync(ct);
 
-        if (notificationService != null)
+        if (targetNotifier != null)
         {
-            foreach (var ticket in overdueTickets)
+            foreach (var ticket in tickets)
             {
-                await notificationService.CreateAndDispatchAsync(
+                await targetNotifier.CreateAndDispatchAsync(
                     userId: ticket.AssignedToUserId,
                     storeId: ticket.StoreId,
                     type: "SLA_BREACHED",
@@ -295,6 +342,6 @@ public class TicketService(
             }
         }
 
-        return overdueTickets.Count;
+        return tickets.Count;
     }
 }

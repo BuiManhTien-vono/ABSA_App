@@ -19,21 +19,13 @@ public sealed class KeywordBackfillService(InferenceDbContext db) : IKeywordBack
 {
     public async Task<KeywordBackfillResultDto> BackfillMissingKeywordsAsync(CancellationToken ct = default)
     {
-        var existingKeywordReviewIds = await db.ReviewKeywords
-            .AsNoTracking()
-            .Select(k => k.ReviewId)
-            .Distinct()
-            .ToListAsync(ct);
-
-        var existingSet = existingKeywordReviewIds.ToHashSet();
-
         var aspectsWithoutKeywords = await db.ReviewAspects
             .AsNoTracking()
-            .Where(a => !string.IsNullOrEmpty(a.EvidenceText))
+            .Where(a => !string.IsNullOrEmpty(a.EvidenceText)
+                        && !db.ReviewKeywords.Select(k => k.ReviewId).Contains(a.ReviewId))
             .ToListAsync(ct);
 
         var grouped = aspectsWithoutKeywords
-            .Where(a => !existingSet.Contains(a.ReviewId))
             .GroupBy(a => a.ReviewId)
             .ToList();
 

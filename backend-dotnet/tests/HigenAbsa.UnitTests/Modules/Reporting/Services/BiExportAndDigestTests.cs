@@ -201,5 +201,52 @@ public class BiExportAndDigestTests
         Assert.Contains(email.Attachments, a => a.FileName.EndsWith(".xlsx"));
         Assert.Contains(email.Attachments, a => a.FileName.EndsWith(".pdf"));
     }
+
+    [Fact]
+    public async Task ExportAsync_All17MicroAspectsAndStoreFilter_ExportsFullMatrixAndAccurateTodayCount()
+    {
+        using var context = new ReportingTestContext();
+        var storeA = Guid.NewGuid();
+        var storeB = Guid.NewGuid();
+        var revA = Guid.NewGuid();
+        var revB = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        context.DbContext.ReadPlatforms.Add(new ReadPlatform { Id = 1, Code = "SHOPEE", Name = "Shopee" });
+        context.DbContext.ReadStores.AddRange(
+            new ReadStoreConnection { Id = storeA, StoreName = "Store A", PlatformId = 1, Status = "CONNECTED" },
+            new ReadStoreConnection { Id = storeB, StoreName = "Store B", PlatformId = 1, Status = "CONNECTED" });
+        context.DbContext.ReadReviews.AddRange(
+            new ReadReview { Id = revA, StoreId = storeA, Rating = 2, CommentText = "Lỗi A", ReviewCreatedAt = now },
+            new ReadReview { Id = revB, StoreId = storeB, Rating = 5, CommentText = "Tốt B", ReviewCreatedAt = now });
+        context.DbContext.ReadAnalyses.AddRange(
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = revA, OverallSentiment = "NEG", BusinessRecommendation = "Fix Store A only", ProcessedAt = now },
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = revB, OverallSentiment = "NEG", BusinessRecommendation = "Fix Store B only", ProcessedAt = now });
+
+        for (int i = 1; i <= 17; i++)
+        {
+            context.DbContext.ReadAspects.Add(new ReadReviewAspect
+            {
+                Id = i,
+                ReviewId = revA,
+                MacroCategory = "PRODUCT",
+                MicroAspect = $"MICRO_{i:D2}",
+                Sentiment = "NEG"
+            });
+        }
+        await context.DbContext.SaveChangesAsync();
+
+        var exporter = new BiReportExportService(context.DbContext, context.DashboardService);
+        var xlsxFile = await exporter.ExportAsync("xlsx", storeId: storeA);
+        using var ms = new MemoryStream(xlsxFile.Content);
+        using var wb = new XLWorkbook(ms);
+
+        var ws1 = wb.Worksheet("TongQuan_KPI");
+        Assert.Equal(1, (int)ws1.Cell(4, 2).GetDouble()); // TotalReviews cho Store A
+        Assert.Equal(1, (int)ws1.Cell(5, 2).GetDouble()); // TodayReviews cho Store A (> 0)
+
+        var ws2 = wb.Worksheet("MaTran_Aspect");
+        Assert.Equal(18, ws2.LastRowUsed()!.RowNumber()); // 1 header + đủ 17 Micro Aspects
+    }
 }
 

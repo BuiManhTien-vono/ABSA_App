@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using HigenAbsa.Modules.CoreSync.Domain;
 using HigenAbsa.Modules.CoreSync.Infrastructure;
+using HigenAbsa.SharedKernel.Events;
 
 namespace HigenAbsa.Modules.CoreSync.Application.Services;
 
@@ -18,10 +19,13 @@ public interface ISampleDataService
         int productCount = 10,
         int reviewsPerProduct = 100,
         Guid? storeId = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool publishEvents = false);
 }
 
-public class SampleDataService(CoreSyncDbContext dbContext) : ISampleDataService
+public class SampleDataService(
+    CoreSyncDbContext dbContext,
+    IInMemoryEventBus? eventBus = null) : ISampleDataService
 {
     private const int MaxProducts = 50;
     private const int MaxReviewsPerProduct = 500;
@@ -65,7 +69,8 @@ public class SampleDataService(CoreSyncDbContext dbContext) : ISampleDataService
         int productCount = 10,
         int reviewsPerProduct = 100,
         Guid? storeId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool publishEvents = false)
     {
         if (productCount is < 1 or > MaxProducts)
             throw new ArgumentOutOfRangeException(nameof(productCount), $"Số sản phẩm phải từ 1 đến {MaxProducts}.");
@@ -138,6 +143,26 @@ public class SampleDataService(CoreSyncDbContext dbContext) : ISampleDataService
         await dbContext.Products.AddRangeAsync(products, cancellationToken);
         await dbContext.Reviews.AddRangeAsync(reviews, cancellationToken);
         await dbContext.SaveChangesAsync(cancellationToken);
+
+        if (publishEvents && eventBus != null)
+        {
+            var productsById = products.ToDictionary(p => p.Id, p => p.Name);
+            var customersById = customers.ToDictionary(c => c.Id, c => c.DisplayName);
+            foreach (var r in reviews)
+            {
+                await eventBus.PublishAsync(new ReviewCreatedIntegrationEvent(
+                    r.Id,
+                    store.Id,
+                    r.Rating,
+                    r.CommentText ?? "",
+                    r.ReviewCreatedAt)
+                {
+                    CustomerName = r.CustomerId.HasValue ? customersById.GetValueOrDefault(r.CustomerId.Value) : null,
+                    ProductName = r.ProductId.HasValue ? productsById.GetValueOrDefault(r.ProductId.Value) : null,
+                    StoreName = store.StoreName
+                }, cancellationToken);
+            }
+        }
 
         return new SampleSeedResultDto(
             store.Id,

@@ -63,3 +63,11 @@ public interface ITenantQuotaContract
     Task<bool> TryConsumeMonthlyQuotaAsync(Guid tenantId, int count = 1, CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// Hợp đồng truy vấn danh sách các Tenant đang hoạt động (dùng cho Worker định kỳ đa Tenant).
+/// </summary>
+public interface ITenantDirectoryContract
+{
+    Task<IReadOnlyList<Guid>> GetActiveTenantIdsAsync(CancellationToken cancellationToken = default);
+}
+

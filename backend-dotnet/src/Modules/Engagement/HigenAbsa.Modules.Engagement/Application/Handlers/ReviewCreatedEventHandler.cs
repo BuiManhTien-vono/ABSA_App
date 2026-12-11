@@ -3,6 +3,7 @@ using HigenAbsa.Modules.Engagement.Application.Services;
 using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Domain;
 using HigenAbsa.SharedKernel.Events;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -22,7 +23,8 @@ public sealed class ReviewCreatedEventHandler(
     IStoreLookupContract? storeLookup = null,
     IInferenceLookupContract? inferenceLookup = null,
     IAiReplyContract? aiReply = null,
-    ILogger<ReviewCreatedEventHandler>? logger = null) : IIntegrationEventHandler<ReviewCreatedIntegrationEvent>
+    ILogger<ReviewCreatedEventHandler>? logger = null,
+    INotificationService? notificationService = null) : IIntegrationEventHandler<ReviewCreatedIntegrationEvent>
 {
     public async Task HandleAsync(
         ReviewCreatedIntegrationEvent integrationEvent,
@@ -73,6 +75,16 @@ public sealed class ReviewCreatedEventHandler(
             ? await storeLookup.GetByIdAsync(integrationEvent.StoreId, cancellationToken)
             : null;
 
+        var customerName = !string.IsNullOrWhiteSpace(integrationEvent.CustomerName)
+            ? integrationEvent.CustomerName.Trim()
+            : reviewDto?.CustomerName;
+        var productName = !string.IsNullOrWhiteSpace(integrationEvent.ProductName)
+            ? integrationEvent.ProductName.Trim()
+            : reviewDto?.ProductName;
+        var storeName = !string.IsNullOrWhiteSpace(integrationEvent.StoreName)
+            ? integrationEvent.StoreName.Trim()
+            : storeDto?.StoreName;
+
         if (actionType != "CREATE_TICKET_ONLY")
         {
             var existingResponse = await db.ReviewResponses
@@ -99,13 +111,14 @@ public sealed class ReviewCreatedEventHandler(
                         var generated = await aiReply.GenerateReplyAsync(
                             integrationEvent.ReviewText,
                             integrationEvent.Rating,
-                            reviewDto?.CustomerName,
-                            reviewDto?.ProductName,
+                            customerName,
+                            productName,
                             cancellationToken);
 
                         if (generated != null && !string.IsNullOrWhiteSpace(generated.Reply))
                         {
-                            aiSuggestion = TemplateRenderer.TruncateToWordBoundary(generated.Reply);
+                            var cleanReply = TemplateRenderer.StripUnresolvedPlaceholders(generated.Reply);
+                            aiSuggestion = TemplateRenderer.TruncateToWordBoundary(cleanReply);
                             if (generated.UsedLlm || template == null)
                             {
                                 replyText = aiSuggestion;
@@ -128,9 +141,9 @@ public sealed class ReviewCreatedEventHandler(
                 {
                     replyText = TemplateRenderer.Render(
                         template.ContentTemplate,
-                        customerName: reviewDto?.CustomerName,
-                        storeName: storeDto?.StoreName,
-                        productName: reviewDto?.ProductName,
+                        customerName: customerName,
+                        storeName: storeName,
+                        productName: productName,
                         rating: integrationEvent.Rating,
                         reviewText: integrationEvent.ReviewText);
                 }
@@ -161,6 +174,7 @@ public sealed class ReviewCreatedEventHandler(
             }
         }
 
+        Ticket? createdTicket = null;
         if (actionType == "CREATE_TICKET_ONLY" || selectedRule.AutoCreateTicket)
         {
             var existingTicket = await db.Tickets
@@ -168,16 +182,14 @@ public sealed class ReviewCreatedEventHandler(
 
             if (!existingTicket)
             {
-                var priority = integrationEvent.Rating <= 1 ? "URGENT"
-                    : integrationEvent.Rating == 2 ? "HIGH"
-                    : integrationEvent.Rating == 3 ? "MEDIUM" : "LOW";
+                var priority = TicketPriorityPolicy.FromRating(integrationEvent.Rating);
 
-                db.Tickets.Add(new Ticket
+                createdTicket = new Ticket
                 {
                     Id = Guid.NewGuid(),
                     ReviewId = integrationEvent.ReviewId,
                     StoreId = integrationEvent.StoreId,
-                    CustomerName = reviewDto?.CustomerName ?? "Khách hàng",
+                    CustomerName = customerName ?? "Khách hàng",
                     Title = $"Xử lý tự động đánh giá {integrationEvent.Rating} sao",
                     Description = integrationEvent.ReviewText,
                     Priority = priority,
@@ -185,11 +197,27 @@ public sealed class ReviewCreatedEventHandler(
                     DueAt = TicketSlaPolicy.CalculateDueAt(priority, now),
                     IsSlaBreached = false,
                     CreatedAt = now
-                });
+                };
+                db.Tickets.Add(createdTicket);
             }
         }
 
         await db.SaveChangesAsync(cancellationToken);
+
+        if (createdTicket != null && notificationService != null)
+        {
+            var severity = createdTicket.Priority is "URGENT" or "HIGH" ? "WARNING" : "INFO";
+            await notificationService.CreateAndDispatchAsync(
+                userId: null,
+                storeId: createdTicket.StoreId,
+                type: "TICKET_CREATED",
+                severity: severity,
+                title: $"Ticket mới [{createdTicket.Priority}]: {createdTicket.Title}",
+                message: $"Ticket CSKH được mở theo quy tắc tự động ({actionType}) cho {createdTicket.CustomerName}.",
+                referenceId: createdTicket.Id,
+                referenceType: "TICKET",
+                ct: cancellationToken);
+        }
     }
 
     private static HashSet<string> ParseSentiments(string? json)

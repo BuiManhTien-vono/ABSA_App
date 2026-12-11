@@ -77,7 +77,10 @@ public sealed class BiReportExportService(
         }
         if (to.HasValue)
         {
-            var toOffset = new DateTimeOffset(DateTime.SpecifyKind(to.Value, DateTimeKind.Utc));
+            var effectiveTo = to.Value.TimeOfDay == TimeSpan.Zero
+                ? to.Value.Date.AddDays(1).AddTicks(-1)
+                : to.Value;
+            var toOffset = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
             reviewsQuery = reviewsQuery.Where(r => r.ReviewCreatedAt <= toOffset);
         }
 
@@ -103,9 +106,22 @@ public sealed class BiReportExportService(
             var neu = analysesForStore.Count(a => a.OverallSentiment == "NEU");
             var neg = analysesForStore.Count(a => a.OverallSentiment == "NEG");
 
+            var now = DateTimeOffset.UtcNow;
+            var todayStart = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
+            var yesterdayStart = todayStart.AddDays(-1);
+            var todayReviews = await db.ReadReviews.AsNoTracking()
+                .CountAsync(r => r.StoreId == storeId.Value && r.ReviewCreatedAt >= todayStart, ct);
+            var yesterdayReviews = await db.ReadReviews.AsNoTracking()
+                .CountAsync(r => r.StoreId == storeId.Value && r.ReviewCreatedAt >= yesterdayStart && r.ReviewCreatedAt < todayStart, ct);
+            var todayChangePercent = yesterdayReviews > 0
+                ? Math.Round(100.0 * (todayReviews - yesterdayReviews) / yesterdayReviews, 1)
+                : todayReviews > 0 ? 100.0 : 0;
+
             kpi = new DashboardKpiDto
             {
                 TotalReviews = filteredReviews.Count,
+                TodayReviews = todayReviews,
+                TodayChangePercent = todayChangePercent,
                 PosPercent = totalAnalyzed > 0 ? Math.Round(100.0 * pos / totalAnalyzed, 1) : 0,
                 NeuPercent = totalAnalyzed > 0 ? Math.Round(100.0 * neu / totalAnalyzed, 1) : 0,
                 NegPercent = totalAnalyzed > 0 ? Math.Round(100.0 * neg / totalAnalyzed, 1) : 0,
@@ -149,7 +165,10 @@ public sealed class BiReportExportService(
         }
         if (to.HasValue)
         {
-            var toOff = new DateTimeOffset(DateTime.SpecifyKind(to.Value, DateTimeKind.Utc));
+            var effectiveTo = to.Value.TimeOfDay == TimeSpan.Zero
+                ? to.Value.Date.AddDays(1).AddTicks(-1)
+                : to.Value;
+            var toOff = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
             platformRatings = platformRatings.Where(x => x.ReviewCreatedAt <= toOff).ToList();
         }
 
@@ -157,14 +176,80 @@ public sealed class BiReportExportService(
             .GroupBy(x => x.Code)
             .ToDictionary(g => g.Key, g => Math.Round(g.Average(i => (double)i.Rating), 2));
 
-        // Sheet 2: Ma trận 5 Macro / 17 Micro Aspect
-        var aspects = await dashboardService.GetAspectSummaryAsync(storeId);
+        // Sheet 2: Ma trận 5 Macro / 17 Micro Aspect (đủ 17 Micro Aspect, có lọc storeId/from/to)
+        var aspects = await dashboardService.GetAspectSummaryAsync(storeId, maxItems: null, dateFrom: from, dateTo: to);
 
-        // Sheet 3: Top sản phẩm bị phàn nàn & từ khóa lỗi nổi bật
-        var lookbackDays = from.HasValue
-            ? Math.Clamp((int)Math.Ceiling((DateTime.UtcNow - from.Value).TotalDays), 1, 365)
-            : 30;
-        var complainedProducts = await dashboardService.GetNegativeSpikesAsync(lookbackDays);
+        // Sheet 3: Top sản phẩm bị phàn nàn & từ khóa lỗi nổi bật (áp dụng đúng storeId, from, to)
+        List<NegativeSpikeDto> complainedProducts;
+        if (!storeId.HasValue && !from.HasValue && !to.HasValue)
+        {
+            complainedProducts = await dashboardService.GetNegativeSpikesAsync(30);
+        }
+        else
+        {
+            var spikeQuery =
+                from a in db.ReadAnalyses.AsNoTracking()
+                join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
+                join p in db.ReadProducts.AsNoTracking() on r.ProductId equals p.Id
+                join s in db.ReadStores.AsNoTracking() on r.StoreId equals (Guid?)s.Id
+                where (a.OverallSentiment == "NEG" || a.OverallSentiment == "MIXED")
+                      && r.ProductId != null
+                      && (!storeId.HasValue || r.StoreId == storeId.Value)
+                select new { p.Id, p.Name, s.StoreName, r.ReviewCreatedAt };
+
+            if (from.HasValue)
+            {
+                var fromOff = new DateTimeOffset(DateTime.SpecifyKind(from.Value, DateTimeKind.Utc));
+                spikeQuery = spikeQuery.Where(x => x.ReviewCreatedAt >= fromOff);
+            }
+            if (to.HasValue)
+            {
+                var effectiveTo = to.Value.TimeOfDay == TimeSpan.Zero ? to.Value.Date.AddDays(1).AddTicks(-1) : to.Value;
+                var toOff = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
+                spikeQuery = spikeQuery.Where(x => x.ReviewCreatedAt <= toOff);
+            }
+
+            var groupedNeg = await spikeQuery
+                .GroupBy(x => new { x.Id, x.Name, x.StoreName })
+                .Select(g => new { ProductId = g.Key.Id, ProductName = g.Key.Name, g.Key.StoreName, NegCount = g.Count() })
+                .OrderByDescending(x => x.NegCount)
+                .Take(10)
+                .ToListAsync(ct);
+
+            var topProductIds = groupedNeg.Select(x => (Guid?)x.ProductId).Distinct().ToList();
+            var totalQuery = db.ReadReviews.AsNoTracking().Where(r => r.ProductId != null && topProductIds.Contains(r.ProductId));
+            if (storeId.HasValue) totalQuery = totalQuery.Where(r => r.StoreId == storeId.Value);
+            if (from.HasValue)
+            {
+                var fromOff = new DateTimeOffset(DateTime.SpecifyKind(from.Value, DateTimeKind.Utc));
+                totalQuery = totalQuery.Where(r => r.ReviewCreatedAt >= fromOff);
+            }
+            if (to.HasValue)
+            {
+                var effectiveTo = to.Value.TimeOfDay == TimeSpan.Zero ? to.Value.Date.AddDays(1).AddTicks(-1) : to.Value;
+                var toOff = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
+                totalQuery = totalQuery.Where(r => r.ReviewCreatedAt <= toOff);
+            }
+
+            var totalsByProduct = await totalQuery
+                .GroupBy(r => r.ProductId!.Value)
+                .Select(g => new { ProductId = g.Key, Total = g.Count() })
+                .ToDictionaryAsync(x => x.ProductId, x => x.Total, ct);
+
+            complainedProducts = groupedNeg.Select(x =>
+            {
+                var total = totalsByProduct.GetValueOrDefault(x.ProductId, 0);
+                return new NegativeSpikeDto
+                {
+                    ProductId = x.ProductId,
+                    ProductName = x.ProductName,
+                    StoreName = x.StoreName,
+                    NegCount = x.NegCount,
+                    TotalReviews = total,
+                    NegPercent = total > 0 ? Math.Round(100.0 * x.NegCount / total, 1) : 0
+                };
+            }).ToList();
+        }
         var topNegKeywords = await dashboardService.GetKeywordAnalyticsAsync(storeId, null, from, to, "NEG", 20);
 
         // Sheet 4: Danh sách Ticket CSKH & tỷ lệ đạt chuẩn SLA
@@ -177,7 +262,8 @@ public sealed class BiReportExportService(
         }
         if (to.HasValue)
         {
-            var toOff = new DateTimeOffset(DateTime.SpecifyKind(to.Value, DateTimeKind.Utc));
+            var effectiveTo = to.Value.TimeOfDay == TimeSpan.Zero ? to.Value.Date.AddDays(1).AddTicks(-1) : to.Value;
+            var toOff = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
             ticketQuery = ticketQuery.Where(t => t.CreatedAt <= toOff);
         }
         var tickets = await ticketQuery.OrderByDescending(t => t.CreatedAt).Take(500).ToListAsync(ct);
@@ -186,11 +272,30 @@ public sealed class BiReportExportService(
             ? Math.Round(100.0 * (tickets.Count - breachedCount) / tickets.Count, 1)
             : 100.0;
 
-        // Khuyến nghị AI nổi bật cho PDF
-        var recommendations = await db.ReadAnalyses.AsNoTracking()
-            .Where(a => !string.IsNullOrEmpty(a.BusinessRecommendation) && (a.OverallSentiment == "NEG" || a.OverallSentiment == "MIXED"))
-            .OrderByDescending(a => a.ProcessedAt)
-            .Select(a => a.BusinessRecommendation!)
+        // Khuyến nghị AI nổi bật cho PDF (áp dụng đúng storeId, from, to)
+        var recQuery =
+            from a in db.ReadAnalyses.AsNoTracking()
+            join rv in db.ReadReviews.AsNoTracking() on a.ReviewId equals rv.Id
+            where !string.IsNullOrEmpty(a.BusinessRecommendation)
+                  && (a.OverallSentiment == "NEG" || a.OverallSentiment == "MIXED")
+                  && (!storeId.HasValue || rv.StoreId == storeId.Value)
+            select new { a.BusinessRecommendation, a.ProcessedAt, rv.ReviewCreatedAt };
+
+        if (from.HasValue)
+        {
+            var fromOff = new DateTimeOffset(DateTime.SpecifyKind(from.Value, DateTimeKind.Utc));
+            recQuery = recQuery.Where(x => x.ReviewCreatedAt >= fromOff);
+        }
+        if (to.HasValue)
+        {
+            var effectiveTo = to.Value.TimeOfDay == TimeSpan.Zero ? to.Value.Date.AddDays(1).AddTicks(-1) : to.Value;
+            var toOff = new DateTimeOffset(DateTime.SpecifyKind(effectiveTo, DateTimeKind.Utc));
+            recQuery = recQuery.Where(x => x.ReviewCreatedAt <= toOff);
+        }
+
+        var recommendations = await recQuery
+            .OrderByDescending(x => x.ProcessedAt)
+            .Select(x => x.BusinessRecommendation!)
             .Distinct()
             .Take(6)
             .ToListAsync(ct);
@@ -264,7 +369,7 @@ public sealed class BiReportExportService(
             ws1.Cell(r, 5).Value = data.PlatformAvgRating.GetValueOrDefault(p.PlatformCode, 0);
             r++;
         }
-        ws1.Columns().AdjustToContents();
+        TryAdjustColumnsToContents(ws1);
 
         // Sheet 2: Ma trận 5 Macro / 17 Micro Aspect theo POS/NEU/NEG
         var ws2 = wb.Worksheets.Add("MaTran_Aspect");
@@ -287,7 +392,7 @@ public sealed class BiReportExportService(
             ws2.Cell(r2, 6).Value = a.NegativeMentions;
             r2++;
         }
-        ws2.Columns().AdjustToContents();
+        TryAdjustColumnsToContents(ws2);
 
         // Sheet 3: Top sản phẩm bị phàn nàn & từ khóa lỗi nổi bật
         var ws3 = wb.Worksheets.Add("SanPham_TuKhoaLoi");
@@ -332,7 +437,7 @@ public sealed class BiReportExportService(
             ws3.Cell(r3, 5).Value = kw.DominantSentiment;
             r3++;
         }
-        ws3.Columns().AdjustToContents();
+        TryAdjustColumnsToContents(ws3);
 
         // Sheet 4: Danh sách Ticket CSKH & tỷ lệ đạt chuẩn SLA
         var ws4 = wb.Worksheets.Add("Ticket_SLA");
@@ -363,11 +468,23 @@ public sealed class BiReportExportService(
             ws4.Cell(r4, 7).Value = t.IsSlaBreached ? "VI PHẠM" : "ĐẠT SLA";
             r4++;
         }
-        ws4.Columns().AdjustToContents();
+        TryAdjustColumnsToContents(ws4);
 
         using var ms = new MemoryStream();
         wb.SaveAs(ms);
         return ms.ToArray();
+    }
+
+    private static void TryAdjustColumnsToContents(IXLWorksheet ws)
+    {
+        try
+        {
+            ws.Columns().AdjustToContents();
+        }
+        catch
+        {
+            ws.Columns().Width = 22;
+        }
     }
 
     private static byte[] GeneratePdf(BiReportSnapshot data)

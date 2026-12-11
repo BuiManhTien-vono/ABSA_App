@@ -54,6 +54,7 @@ public static class CoreSyncModuleExtensions
 
         services.AddScoped<IStoreLookupContract, CoreSyncStoreLookupService>();
         services.AddScoped<IReviewLookupContract, CoreSyncReviewLookupService>();
+        services.AddScoped<IReviewIngestionContract, CoreSyncReviewIngestionService>();
 
         return services;
     }

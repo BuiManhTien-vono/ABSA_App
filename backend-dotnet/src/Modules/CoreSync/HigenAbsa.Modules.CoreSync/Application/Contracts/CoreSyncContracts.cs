@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using HigenAbsa.Modules.CoreSync.Domain;
 using HigenAbsa.Modules.CoreSync.Infrastructure;
 using HigenAbsa.SharedKernel.Contracts;
 
@@ -113,5 +114,123 @@ public class CoreSyncReviewLookupService(CoreSyncDbContext db) : IReviewLookupCo
         }
 
         return await query.CountAsync(cancellationToken);
+    }
+}
+
+public sealed class CoreSyncReviewIngestionService(CoreSyncDbContext db) : IReviewIngestionContract
+{
+    public async Task<IngestedReviewResult> IngestAsync(
+        IngestReviewRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        StoreConnection store;
+        if (request.StoreId.HasValue && request.StoreId.Value != Guid.Empty)
+        {
+            store = await db.StoreConnections
+                .FirstOrDefaultAsync(s => s.Id == request.StoreId.Value, cancellationToken)
+                ?? throw new KeyNotFoundException($"Store '{request.StoreId.Value}' not found.");
+        }
+        else
+        {
+            store = await db.StoreConnections
+                .FirstOrDefaultAsync(s => s.StoreCodeOnPlatform == "EXCEL_IMPORT", cancellationToken)
+                ?? await CreateExcelStoreAsync(request.StoreName, cancellationToken);
+        }
+
+        Product? product = null;
+        if (!string.IsNullOrWhiteSpace(request.ProductName))
+        {
+            var prodName = request.ProductName.Trim();
+            product = await db.Products
+                .FirstOrDefaultAsync(p => p.StoreId == store.Id && p.Name == prodName, cancellationToken);
+            if (product == null)
+            {
+                product = new Product
+                {
+                    Id = Guid.NewGuid(),
+                    StoreId = store.Id,
+                    PlatformProductId = $"XLS_{Guid.NewGuid():N}"[..16],
+                    Sku = $"XLS-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
+                    Name = prodName,
+                    CreatedAt = DateTimeOffset.UtcNow
+                };
+                db.Products.Add(product);
+            }
+        }
+
+        Customer? customer = null;
+        if (!string.IsNullOrWhiteSpace(request.CustomerName))
+        {
+            var custName = request.CustomerName.Trim();
+            customer = await db.Customers
+                .FirstOrDefaultAsync(c => c.StoreId == store.Id && c.DisplayName == custName, cancellationToken);
+            if (customer == null)
+            {
+                customer = new Customer
+                {
+                    Id = Guid.NewGuid(),
+                    StoreId = store.Id,
+                    PlatformUserId = $"XLS_U_{Guid.NewGuid():N}"[..18],
+                    DisplayName = custName,
+                    TotalReviewsCount = 1,
+                    CreatedAt = DateTimeOffset.UtcNow
+                };
+                db.Customers.Add(customer);
+            }
+            else
+            {
+                customer.TotalReviewsCount += 1;
+            }
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var review = new Review
+        {
+            Id = Guid.NewGuid(),
+            StoreId = store.Id,
+            ProductId = product?.Id,
+            CustomerId = customer?.Id,
+            PlatformReviewId = string.IsNullOrWhiteSpace(request.PlatformReviewId)
+                ? $"EXCEL_{Guid.NewGuid():N}"
+                : request.PlatformReviewId.Trim(),
+            Rating = (byte)Math.Clamp(request.Rating, 1, 5),
+            CommentText = request.CommentText ?? "",
+            ReviewCreatedAt = request.ReviewCreatedAt ?? now,
+            SyncedAt = now,
+            Status = "PENDING",
+            CreatedAt = now
+        };
+
+        db.Reviews.Add(review);
+        await db.SaveChangesAsync(cancellationToken);
+
+        return new IngestedReviewResult(
+            review.Id,
+            store.Id,
+            store.StoreName,
+            customer?.DisplayName,
+            product?.Name);
+    }
+
+    private async Task<StoreConnection> CreateExcelStoreAsync(string? storeName, CancellationToken ct)
+    {
+        var platform = await db.Platforms.OrderBy(p => p.Id).FirstOrDefaultAsync(ct);
+        if (platform == null)
+        {
+            platform = new Platform { Id = 1, Code = "SHOPEE", Name = "Shopee Việt Nam", IsActive = true };
+            db.Platforms.Add(platform);
+        }
+
+        var store = new StoreConnection
+        {
+            Id = Guid.NewGuid(),
+            PlatformId = platform.Id,
+            StoreName = string.IsNullOrWhiteSpace(storeName) ? "Excel Import" : storeName.Trim(),
+            StoreCodeOnPlatform = "EXCEL_IMPORT",
+            Status = "CONNECTED",
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        db.StoreConnections.Add(store);
+        return store;
     }
 }

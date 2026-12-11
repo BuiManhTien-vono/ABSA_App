@@ -1,4 +1,5 @@
 using HigenAbsa.Modules.Engagement.Infrastructure;
+using HigenAbsa.SharedKernel.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,7 +9,7 @@ namespace HigenAbsa.Modules.Engagement.Application.Services;
 
 /// <summary>
 /// Worker định kỳ kiểm tra các ReviewResponse đang ở trạng thái QUEUED đã đến hạn SentAt
-/// và chuyển sang SENT để đẩy phản hồi tự động theo lịch DelayMinutes.
+/// và chuyển sang SENT để đẩy phản hồi tự động theo lịch DelayMinutes (hỗ trợ đa Tenant).
 /// </summary>
 public sealed class DelayedReplyDispatchWorker(
     IServiceScopeFactory scopeFactory,
@@ -47,25 +48,52 @@ public sealed class DelayedReplyDispatchWorker(
 
     public async Task<int> DispatchDueRepliesAsync(DateTimeOffset nowUtc, CancellationToken ct = default)
     {
-        using var scope = scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<EngagementDbContext>();
-
-        var dueResponses = await db.ReviewResponses
-            .Where(r => r.Status == "QUEUED" && r.SentAt <= nowUtc)
-            .ToListAsync(ct);
-
-        if (dueResponses.Count == 0)
-            return 0;
-
-        foreach (var resp in dueResponses)
+        List<(Guid Id, Guid TenantId)> dueTargets;
+        using (var probeScope = scopeFactory.CreateScope())
         {
-            resp.Status = "SENT";
-            resp.UpdatedAt = nowUtc;
+            var probeDb = probeScope.ServiceProvider.GetRequiredService<EngagementDbContext>();
+            dueTargets = await probeDb.ReviewResponses
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(r => r.Status == "QUEUED" && r.SentAt <= nowUtc)
+                .Select(r => new ValueTuple<Guid, Guid>(r.Id, r.TenantId))
+                .ToListAsync(ct);
         }
 
-        await db.SaveChangesAsync(ct);
-        logger.LogInformation("Dispatched {Count} delayed QUEUED review responses.", dueResponses.Count);
-        return dueResponses.Count;
+        if (dueTargets.Count == 0)
+            return 0;
+
+        int totalDispatched = 0;
+        foreach (var group in dueTargets.GroupBy(x => x.TenantId))
+        {
+            using var tenantCtx = AmbientTenantContext.Use(group.Key);
+            using var tenantScope = scopeFactory.CreateScope();
+            var db = tenantScope.ServiceProvider.GetRequiredService<EngagementDbContext>();
+            var ids = group.Select(x => x.Id).ToList();
+
+            var responses = await db.ReviewResponses
+                .Where(r => ids.Contains(r.Id) && r.Status == "QUEUED")
+                .ToListAsync(ct);
+
+            if (responses.Count == 0)
+                continue;
+
+            foreach (var resp in responses)
+            {
+                resp.Status = "SENT";
+                resp.UpdatedAt = nowUtc;
+            }
+
+            await db.SaveChangesAsync(ct);
+            totalDispatched += responses.Count;
+        }
+
+        if (totalDispatched > 0)
+        {
+            logger.LogInformation("Dispatched {Count} delayed QUEUED review responses across tenants.", totalDispatched);
+        }
+
+        return totalDispatched;
     }
 }
 

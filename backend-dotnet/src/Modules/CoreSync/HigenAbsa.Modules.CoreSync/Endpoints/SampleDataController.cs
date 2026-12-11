@@ -20,11 +20,12 @@ public class SampleDataController(ISampleDataService sampleDataService) : Contro
         [FromQuery] int productCount = 10,
         [FromQuery] int reviewsPerProduct = 100,
         [FromQuery] Guid? storeId = null,
+        [FromQuery] bool publishEvents = false,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            var result = await sampleDataService.SeedCatalogAsync(productCount, reviewsPerProduct, storeId, cancellationToken);
+            var result = await sampleDataService.SeedCatalogAsync(productCount, reviewsPerProduct, storeId, cancellationToken, publishEvents);
             return Created("/api/v1/products", result);
         }
         catch (ArgumentOutOfRangeException ex)
