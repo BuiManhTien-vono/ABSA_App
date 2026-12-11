@@ -83,6 +83,8 @@ services:
         condition: service_healthy
       db-init:
         condition: service_completed_successfully
+      inference-worker:
+        condition: service_started
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=HigenAbsaDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-HigenAbsa@2026!};TrustServerCertificate=True;MultipleActiveResultSets=true;

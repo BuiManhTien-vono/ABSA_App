@@ -49,6 +49,10 @@ public class EngagementDbContext(
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.ReviewId);
             entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => new { e.TenantId, e.ReviewId })
+                .IsUnique()
+                .HasFilter("[ResponseType] = 'AUTOMATIC'")
+                .HasDatabaseName("IX_ReviewResponses_TenantId_ReviewId_Auto");
             entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
             entity.Property(e => e.ResponseText).IsRequired();
         });
@@ -60,6 +64,7 @@ public class EngagementDbContext(
             entity.HasIndex(e => new { e.AssignedToUserId, e.Status });
             entity.HasIndex(e => new { e.Status, e.IsSlaBreached, e.DueAt });
             entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => new { e.TenantId, e.ReviewId }).IsUnique();
             entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
             entity.Property(e => e.Title).HasMaxLength(255).IsRequired();
         });

@@ -37,7 +37,16 @@ public sealed class NegativeReviewDetectedEventHandler(
         };
 
         db.Tickets.Add(ticket);
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            if (await db.Tickets.AsNoTracking().AnyAsync(t => t.ReviewId == integrationEvent.ReviewId, cancellationToken))
+                return;
+            throw;
+        }
 
         if (notificationService != null)
         {

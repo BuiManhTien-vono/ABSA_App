@@ -59,6 +59,9 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                     b.Property<string>("OldValuesJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -68,6 +71,8 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedAt");
+
+                    b.HasIndex("TenantId");
 
                     b.HasIndex("UserId");
 
@@ -100,6 +105,9 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                     b.Property<DateOnly>("SummaryDate")
                         .HasColumnType("date");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("TotalReviews")
                         .HasColumnType("int");
 
@@ -108,7 +116,7 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("SummaryDate", "PlatformCode")
+                    b.HasIndex("TenantId", "SummaryDate", "PlatformCode")
                         .IsUnique();
 
                     b.ToTable("DailyPlatformSummaries", "reporting");
@@ -123,6 +131,9 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                     b.Property<string>("Name")
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("DisplayName");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
 
@@ -172,6 +183,9 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                     b.Property<Guid>("StoreId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.ToTable("Products", "coresync", t =>
@@ -206,7 +220,10 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<Guid>("StoreId")
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
@@ -223,6 +240,9 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("BusinessRecommendation")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("OverallSentiment")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -233,8 +253,14 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                     b.Property<Guid>("ReviewId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("RootCause")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<float>("SentimentScore")
                         .HasColumnType("real");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
 
@@ -267,9 +293,41 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.ToTable("ReviewAspects", "inference", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("HigenAbsa.Modules.Reporting.Infrastructure.ReadReviewKeyword", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Keyword")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<float>("Weight")
+                        .HasColumnType("real");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ReviewKeywords", "inference", t =>
                         {
                             t.ExcludeFromMigrations();
                         });
@@ -292,6 +350,9 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.ToTable("StoreConnections", "coresync", t =>
@@ -306,9 +367,24 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CustomerName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("DueAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("IsSlaBreached")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Priority")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("ResolvedAt")
+                        .HasColumnType("datetimeoffset");
 
                     b.Property<Guid>("ReviewId")
                         .HasColumnType("uniqueidentifier");
@@ -319,6 +395,13 @@ namespace HigenAbsa.Modules.Reporting.Infrastructure.Migrations
 
                     b.Property<Guid>("StoreId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 

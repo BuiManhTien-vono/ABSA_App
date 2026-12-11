@@ -52,6 +52,9 @@ namespace HigenAbsa.Modules.CoreSync.Infrastructure.Migrations
                     b.Property<Guid>("StoreId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("TotalReviewsCount")
                         .HasColumnType("int");
 
@@ -61,6 +64,8 @@ namespace HigenAbsa.Modules.CoreSync.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("StoreId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("Customers", "coresync");
                 });
@@ -171,12 +176,17 @@ namespace HigenAbsa.Modules.CoreSync.Infrastructure.Migrations
                     b.Property<Guid>("StoreId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
 
                     b.HasIndex("StoreId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("Products", "coresync");
                 });
@@ -228,6 +238,9 @@ namespace HigenAbsa.Modules.CoreSync.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("SyncedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -235,12 +248,14 @@ namespace HigenAbsa.Modules.CoreSync.Infrastructure.Migrations
 
                     b.HasIndex("CustomerId");
 
-                    b.HasIndex("PlatformReviewId")
-                        .IsUnique();
-
                     b.HasIndex("ProductId");
 
                     b.HasIndex("ReviewCreatedAt");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "PlatformReviewId")
+                        .IsUnique();
 
                     b.HasIndex("StoreId", "Status", "Rating");
 
@@ -283,6 +298,9 @@ namespace HigenAbsa.Modules.CoreSync.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("TokenExpiresAt")
                         .HasColumnType("datetimeoffset");
 
@@ -292,6 +310,8 @@ namespace HigenAbsa.Modules.CoreSync.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PlatformId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("StoreConnections", "coresync");
                 });

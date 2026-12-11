@@ -631,3 +631,12 @@ BEGIN
     VALUES ('11111111-1111-1111-1111-111111111114', '00000000-0000-0000-0000-000000000001', 'cskh@higen.vn', '$2a$11$p7qoCzngODNWT763hFCg8eNwwkgzJRjVdDRwsCx3BtAjixR5sJFTu', N'Nhân Viên CSKH', '0900000002', 'CSKH_STAFF', 1, SYSDATETIMEOFFSET());
 END
 GO
+
+-- =============================================================================
+-- WAVE 4 (P2): UNIQUE INDEX CHỐNG TRÙNG TICKET & AUTO-RESPONSE KHI SCALE WORKER
+-- =============================================================================
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Tickets_TenantId_ReviewId' AND object_id = OBJECT_ID('engagement.Tickets'))
+    CREATE UNIQUE INDEX IX_Tickets_TenantId_ReviewId ON engagement.Tickets(TenantId, ReviewId);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ReviewResponses_TenantId_ReviewId_Auto' AND object_id = OBJECT_ID('engagement.ReviewResponses'))
+    CREATE UNIQUE INDEX IX_ReviewResponses_TenantId_ReviewId_Auto ON engagement.ReviewResponses(TenantId, ReviewId) WHERE [ResponseType] = 'AUTOMATIC';
+GO

@@ -62,6 +62,9 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<Guid?>("SubmittedByUserId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -70,6 +73,8 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.HasIndex("CorrectedOverall");
 
                     b.HasIndex("ExportedForTraining");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("LabelFeedbacks", "inference");
                 });
@@ -125,6 +130,9 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<string>("SuggestedSellerResponse")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -134,6 +142,8 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
 
                     b.HasIndex("ReviewId")
                         .IsUnique();
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("ReviewAIAnalysis", "inference");
                 });
@@ -194,11 +204,16 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<float?>("SentimentThreshold")
                         .HasColumnType("real");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MacroCategory");
 
                     b.HasIndex("ReviewId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("ReviewAspects", "inference");
                 });
@@ -219,12 +234,19 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<Guid>("ReviewId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<float>("Weight")
                         .HasColumnType("real");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Keyword");
+
                     b.HasIndex("ReviewId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("ReviewKeywords", "inference");
                 });

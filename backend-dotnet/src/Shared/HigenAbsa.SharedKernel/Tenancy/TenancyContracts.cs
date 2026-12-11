@@ -61,6 +61,8 @@ public sealed class TenantAccessDeniedException(string message = "Cross-tenant a
 public interface ITenantQuotaContract
 {
     Task<bool> TryConsumeMonthlyQuotaAsync(Guid tenantId, int count = 1, CancellationToken cancellationToken = default);
+    Task RefundMonthlyQuotaAsync(Guid tenantId, int count = 1, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
 }
 
 /// <summary>
