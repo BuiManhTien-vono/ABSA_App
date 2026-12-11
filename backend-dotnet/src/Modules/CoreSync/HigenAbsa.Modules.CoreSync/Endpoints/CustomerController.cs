@@ -18,9 +18,10 @@ public class CustomerController(ICustomerService customerService) : ControllerBa
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
         [FromQuery] string? riskLevel = null,
-        [FromQuery] string? search = null)
+        [FromQuery] string? search = null,
+        [FromQuery] Guid? storeId = null)
     {
-        var result = await customerService.GetCustomersAsync(page, pageSize, riskLevel, search);
+        var result = await customerService.GetCustomersAsync(page, pageSize, riskLevel, search, storeId);
         return Ok(result);
     }
 
@@ -36,12 +37,20 @@ public class CustomerController(ICustomerService customerService) : ControllerBa
 
     [HttpPatch("{id:guid}/risk-level")]
     [ProducesResponseType(typeof(CustomerDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateRiskLevel(Guid id, [FromBody] UpdateRiskLevelRequest request)
     {
-        var updated = await customerService.UpdateRiskLevelAsync(id, request.RiskLevel);
-        if (updated == null) return NotFound(new { detail = "Customer not found." });
-        return Ok(updated);
+        try
+        {
+            var updated = await customerService.UpdateRiskLevelAsync(id, request.RiskLevel);
+            if (updated == null) return NotFound(new { detail = "Customer not found." });
+            return Ok(updated);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { detail = ex.Message });
+        }
     }
 }
 

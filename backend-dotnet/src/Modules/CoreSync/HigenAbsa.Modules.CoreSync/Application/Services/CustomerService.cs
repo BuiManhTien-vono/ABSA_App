@@ -7,7 +7,7 @@ namespace HigenAbsa.Modules.CoreSync.Application.Services;
 
 public interface ICustomerService
 {
-    Task<PagedResult<CustomerDto>> GetCustomersAsync(int page, int pageSize, string? riskLevel, string? search);
+    Task<PagedResult<CustomerDto>> GetCustomersAsync(int page, int pageSize, string? riskLevel, string? search, Guid? storeId = null);
     Task<CustomerDetailDto?> GetCustomerByIdAsync(Guid id);
     Task<CustomerDto?> UpdateRiskLevelAsync(Guid id, string riskLevel);
 }
@@ -15,7 +15,7 @@ public interface ICustomerService
 public class CustomerService(CoreSyncDbContext db) : ICustomerService
 {
     public async Task<PagedResult<CustomerDto>> GetCustomersAsync(
-        int page, int pageSize, string? riskLevel, string? search)
+        int page, int pageSize, string? riskLevel, string? search, Guid? storeId = null)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -23,6 +23,9 @@ public class CustomerService(CoreSyncDbContext db) : ICustomerService
         var query = db.Customers
             .Include(c => c.Store)
             .AsQueryable();
+
+        if (storeId.HasValue)
+            query = query.Where(c => c.StoreId == storeId.Value);
 
         if (!string.IsNullOrWhiteSpace(riskLevel))
             query = query.Where(c => c.RiskLevel == riskLevel.ToUpper());
@@ -88,9 +91,9 @@ public class CustomerService(CoreSyncDbContext db) : ICustomerService
 
     public async Task<CustomerDto?> UpdateRiskLevelAsync(Guid id, string riskLevel)
     {
-        var allowedRiskLevels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "LOW", "MEDIUM", "HIGH", "POTENTIAL_BOMMER", "NORMAL" };
+        var allowedRiskLevels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "LOW", "MEDIUM", "HIGH", "POTENTIAL_BOMMER", "NORMAL", "VIP" };
         if (string.IsNullOrWhiteSpace(riskLevel) || !allowedRiskLevels.Contains(riskLevel.Trim()))
-            throw new ArgumentException($"Invalid risk level: '{riskLevel}'. Allowed values are: LOW, MEDIUM, HIGH, POTENTIAL_BOMMER, NORMAL.");
+            throw new ArgumentException($"Invalid risk level: '{riskLevel}'. Allowed values are: LOW, MEDIUM, HIGH, POTENTIAL_BOMMER, NORMAL, VIP.");
 
         var customer = await db.Customers.Include(c => c.Store).FirstOrDefaultAsync(c => c.Id == id);
         if (customer == null) return null;

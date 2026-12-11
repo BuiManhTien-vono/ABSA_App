@@ -1,5 +1,5 @@
 // src/context/AuthContext.jsx
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import apiClient from '../services/apiClient';
 import { AuthContext } from './auth';
 
@@ -49,6 +49,56 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('absa_notifications_unread_count');
     setUser(null);
   };
+
+  // P1-FE-02: Đồng bộ lại profile & trạng thái IsActive từ GET /api/v1/auth/me khi khởi động app
+  useEffect(() => {
+    const token = localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+    if (!token) return;
+
+    let cancelled = false;
+    apiClient
+      .get('/api/v1/auth/me')
+      .then((profile) => {
+        if (cancelled || !profile || typeof profile !== 'object' || Array.isArray(profile)) return;
+        const hasIdentityFields = Boolean(
+          profile.email || profile.role || profile.is_active !== undefined || profile.isActive !== undefined
+        );
+        if (!hasIdentityFields) return;
+
+        const isActive = profile.is_active ?? profile.isActive;
+        if (isActive === false) {
+          clearAuth();
+          if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+            window.history.replaceState({}, '', '/login');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }
+          return;
+        }
+
+        const activeStorage = localStorage.getItem('absa_token') ? localStorage : sessionStorage;
+        setUser((prev) => {
+          const nextUser = { ...(prev || {}), ...profile };
+          activeStorage.setItem('absa_user', JSON.stringify(nextUser));
+          return nextUser;
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const status = err?.status;
+        const remainingToken = localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+        if (!remainingToken || status === 401 || status === 403 || status === 404) {
+          clearAuth();
+          if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+            window.history.replaceState({}, '', '/login');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // POST /api/v1/auth/login
   const login = async (email, password, rememberMe = true) => {

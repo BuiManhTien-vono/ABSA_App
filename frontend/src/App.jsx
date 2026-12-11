@@ -21,6 +21,7 @@ import UsersPage from './pages/UsersPage';
 import TenantsPage from './pages/TenantsPage';
 import SettingsPage from './pages/SettingsPage';
 import NotificationsPage from './pages/NotificationsPage';
+import ForbiddenPage from './pages/ForbiddenPage';
 import MainLayout from './components/layout/MainLayout';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/auth';
@@ -39,7 +40,7 @@ function RequireAuth() {
 function RequireRole({ allowedRoles, children }) {
   const { user } = useAuth();
   if (!user || !allowedRoles.includes(user.role)) {
-    return <Navigate to="/overview" replace />;
+    return <ForbiddenPage />;
   }
   return children;
 }
@@ -98,6 +99,7 @@ export default function App() {
               />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/403" element={<ForbiddenPage />} />
               <Route path="/reports" element={<Navigate to="/overview" replace />} />
             </Route>
           </Route>

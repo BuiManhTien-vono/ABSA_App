@@ -136,7 +136,9 @@ class ApiClient {
       if (!msg && error.errors && typeof error.errors === 'object') {
         msg = Object.values(error.errors).flat().join('; ');
       }
-      throw new Error(msg || `Lỗi ${response.status}`);
+      const err = new Error(msg || `Lỗi ${response.status}`);
+      err.status = response.status;
+      throw err;
     }
 
     if (options.responseType === 'blob') {
@@ -161,6 +163,14 @@ class ApiClient {
   put(path, body, options = {}) {
     return this.request(path, {
       method: 'PUT',
+      body,
+      ...options,
+    });
+  }
+
+  patch(path, body, options = {}) {
+    return this.request(path, {
+      method: 'PATCH',
       body,
       ...options,
     });

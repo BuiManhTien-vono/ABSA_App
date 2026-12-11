@@ -11,41 +11,6 @@ const SENTIMENT_BADGES = {
   MIXED: 'badge--mixed',
 };
 
-export const DEFAULT_MOCK_TEMPLATES = [
-  {
-    id: 'tpl-1',
-    title: 'Cảm ơn Đánh Giá 5 Sao & Tặng Voucher 10%',
-    contentTemplate: 'Dạ shop xin chào bạn {customer_name}! Cảm ơn bạn rất nhiều đã tin tưởng mua sản phẩm {product_name} tại {store_name}. Shop gửi tặng bạn mã giảm giá 10% HIGEN10 cho lần mua tiếp theo ạ!',
-    targetRating: 5,
-    targetSentiment: 'POS',
-    targetAspect: 'Usability_Experience'
-  },
-  {
-    id: 'tpl-2',
-    title: 'Xin Lỗi & Hỗ Trợ Đổi Trả Khẩn Cấp (1-2 Sao)',
-    contentTemplate: 'Dạ shop rất làm tiếc về trải nghiệm không hài lòng của bạn {customer_name} với sản phẩm {product_name}. Shop đã chuyển thông tin cho bộ phận CSKH gọi điện hỗ trợ bạn đổi mới 1-1 ngay ạ!',
-    targetRating: 1,
-    targetSentiment: 'NEG',
-    targetAspect: 'Product_Defect'
-  },
-  {
-    id: 'tpl-3',
-    title: 'Phản Hồi Đánh Giá Trung Tính & Tiếp Thu Ý Kiến',
-    contentTemplate: 'Dạ {store_name} chân thành cảm ơn bạn {customer_name} đã đánh giá sản phẩm {product_name}. Shop xin ghi nhận đóng góp của bạn để tiếp tục nâng cao chất lượng dịch vụ ạ!',
-    targetRating: 3,
-    targetSentiment: 'NEU',
-    targetAspect: 'Material_BuildQuality'
-  },
-  {
-    id: 'tpl-4',
-    title: 'Khen Ngợi Tốc Độ Giao Hàng & Đóng Gói',
-    contentTemplate: 'Dạ cảm ơn bạn {customer_name} đã khen ngợi dịch vụ đóng gói & giao hàng của {store_name}! Chúc bạn luôn có trải nghiệm tuyệt vời cùng {product_name} ạ!',
-    targetRating: 5,
-    targetSentiment: 'POS',
-    targetAspect: 'Delivery_Speed'
-  }
-];
-
 const ACTION_TYPE_OPTIONS = [
   { value: 'AUTO_REPLY_IMMEDIATELY', label: 'Tự động phản hồi ngay' },
   { value: 'AUTO_REPLY_DELAYED', label: 'Tự động phản hồi có độ trễ' },
@@ -56,41 +21,6 @@ const ACTION_TYPE_OPTIONS = [
 const ACTION_TYPE_LABELS = Object.fromEntries(ACTION_TYPE_OPTIONS.map((o) => [o.value, o.label]));
 
 const SENTIMENT_OPTIONS = ['POS', 'NEU', 'NEG', 'MIXED'];
-
-const DEFAULT_MOCK_RULES = [
-  {
-    id: 'rule-1',
-    ruleName: 'Tự động trả lời & Tặng Voucher cho Đánh giá 5 Sao (POS)',
-    minRating: 5,
-    maxRating: 5,
-    applySentimentsJson: '["POS"]',
-    actionType: 'AUTO_REPLY_IMMEDIATELY',
-    delayMinutes: 0,
-    isEnabled: true
-  },
-  {
-    id: 'rule-2',
-    ruleName: 'Tạo Ticket CSKH Xử lý Khẩn cho Đánh giá 1-2 Sao (NEG)',
-    minRating: 1,
-    maxRating: 2,
-    applySentimentsJson: '["NEG"]',
-    actionType: 'CREATE_TICKET_ONLY',
-    delayMinutes: 0,
-    autoCreateTicket: true,
-    isEnabled: true
-  },
-  {
-    id: 'rule-3',
-    ruleName: 'Gợi ý Phản hồi AI ViSoBERT cho Đánh giá 3 Sao (NEU)',
-    minRating: 3,
-    maxRating: 3,
-    applySentimentsJson: '["NEU","MIXED"]',
-    actionType: 'DRAFT_FOR_REVIEW',
-    delayMinutes: 0,
-    useAiGenerative: true,
-    isEnabled: false
-  }
-];
 
 function mapTemplateDto(t) {
   return {
@@ -188,9 +118,9 @@ export default function TemplatesPage() {
       })));
     } catch (err) {
       console.error(err);
-      setErrorMessage('Không thể tải dữ liệu từ máy chủ, đang hiển thị dữ liệu ngoại tuyến: ' + (err?.message || 'Lỗi kết nối'));
-      setTemplates(DEFAULT_MOCK_TEMPLATES);
-      setRules(DEFAULT_MOCK_RULES);
+      setErrorMessage('Không thể tải cấu hình từ máy chủ: ' + (err?.message || 'Lỗi kết nối'));
+      setTemplates([]);
+      setRules([]);
     } finally {
       setLoading(false);
     }

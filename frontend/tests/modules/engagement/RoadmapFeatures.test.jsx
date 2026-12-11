@@ -191,7 +191,7 @@ describe('HC-05..HC-08 Frontend Roadmap Integration', () => {
     });
   });
 
-  it('RequireRole on /tenants redirects non-SUPER_ADMIN to /overview and allows SUPER_ADMIN', async () => {
+  it('RequireRole on /tenants shows 403 Forbidden for non-SUPER_ADMIN and allows SUPER_ADMIN', async () => {
     localStorage.setItem('absa_token', 'admin-token');
     localStorage.setItem('absa_user', JSON.stringify({ email: 'admin@higen.vn', role: 'ADMIN' }));
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ([]) });
@@ -200,7 +200,8 @@ describe('HC-05..HC-08 Frontend Roadmap Integration', () => {
     const firstRender = render(<App />);
 
     await waitFor(() => {
-      expect(window.location.pathname).toBe('/overview');
+      expect(screen.getByTestId('forbidden-page')).toBeTruthy();
+      expect(screen.getByText('403 FORBIDDEN')).toBeTruthy();
     });
     firstRender.unmount();
 

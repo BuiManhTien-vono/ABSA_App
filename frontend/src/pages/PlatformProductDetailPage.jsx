@@ -1,324 +1,136 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, MessageSquare, Sparkles, Star, ChevronLeft, ChevronRight } from 'lucide-react';
-import {
-  SHOPEE_STORES,
-  STORE_CATEGORIES,
-  generateMockComments,
-  getProductsForCategory,
-} from '../data/shopeeData';
-import {
-  LAZADA_STORES,
-  findLazadaProductById,
-  generateLazadaMockComments,
-} from '../data/lazadaData';
-import {
-  TIKTOK_SHOP_STORES,
-  findTikTokShopProductById,
-  generateTikTokShopMockComments,
-} from '../data/tiktokShopData';
-import { getAspectLabel, getMacroLabel } from '../utils/aspectMapper';
+import { ArrowLeft, MessageSquare, Star } from 'lucide-react';
+import productService from '../services/productService';
 import './PlatformProductDetailPage.css';
 
-function findShopeeProduct(productId) {
-  for (const store of SHOPEE_STORES) {
-    for (const category of STORE_CATEGORIES[store.id] || []) {
-      const products = getProductsForCategory(store.id, category.id, { includeComments: false });
-      const product = products.find((item) => item.id === productId);
-      if (product) return product;
-    }
-  }
-  return null;
-}
-
-const PLATFORM_DATA = {
-  shopee: {
-    name: 'Shopee',
-    stores: SHOPEE_STORES,
-    findProduct: findShopeeProduct,
-    generateComments: (product) => generateMockComments(product, product.reviewCount || 50),
-  },
-  lazada: {
-    name: 'Lazada',
-    stores: LAZADA_STORES,
-    findProduct: findLazadaProductById,
-    generateComments: (product) => generateLazadaMockComments(product, product.reviewCount || 50),
-  },
-  'tiktok-shop': {
-    name: 'TikTok Shop',
-    stores: TIKTOK_SHOP_STORES,
-    findProduct: findTikTokShopProductById,
-    generateComments: (product) => generateTikTokShopMockComments(product, product.reviewCount || 50),
-  },
-};
-
-function normalizeComment(comment) {
-  return {
-    id: comment.id,
-    userName: comment.userName || comment.user || 'Khách hàng',
-    avatar: comment.avatarChar || comment.userName?.charAt(0) || comment.user?.charAt(0) || 'K',
-    rating: comment.starRating ?? comment.rating ?? 5,
-    sentiment: comment.sentiment || 'NEU',
-    date: comment.date || (comment.createdAt
-      ? new Date(comment.createdAt).toLocaleString('vi-VN')
-      : ''),
-    variant: comment.variant || comment.productVariant || 'Mặc định',
-    content: comment.content || '',
-    aspects: comment.aspects || comment.absaTags || [],
-    helpfulVotes: comment.helpfulVotes ?? comment.likes ?? 0,
-  };
-}
-
-function inferMacro(aspect) {
-  if (aspect.includes('Delivery') || aspect.includes('Packaging')) return 'SHIPPING';
-  if (aspect.includes('Consulting') || aspect.includes('Response') || aspect.includes('AfterSales')) return 'SERVICE';
-  if (aspect.includes('Price')) return 'PRICE';
-  return 'PRODUCT';
-}
-
-function buildAspectBreakdown(comments) {
-  const rows = new Map();
-  comments.forEach((comment) => {
-    comment.aspects.forEach((item) => {
-      const microAspect = item.aspect || item.label || 'Overall_Sentiment';
-      const key = `${inferMacro(microAspect)}:${microAspect}`;
-      if (!rows.has(key)) {
-        rows.set(key, {
-          macroCategory: inferMacro(microAspect),
-          microAspect,
-          posCount: 0,
-          neuCount: 0,
-          negCount: 0,
-          totalMentions: 0,
-        });
-      }
-      const row = rows.get(key);
-      const sentiment = item.sentiment || comment.sentiment;
-      if (sentiment === 'POS') row.posCount += 1;
-      else if (sentiment === 'NEG') row.negCount += 1;
-      else row.neuCount += 1;
-      row.totalMentions += 1;
-    });
-  });
-  return [...rows.values()];
-}
-
-function formatPrice(value) {
-  return typeof value === 'number'
-    ? `${value.toLocaleString('vi-VN')} ₫`
-    : 'Chưa cập nhật';
-}
-
 export default function PlatformProductDetailPage() {
-  const { platformCode: routePlatformCode, id } = useParams();
-  const platformCode = routePlatformCode?.toLowerCase();
-  const platform = PLATFORM_DATA[platformCode];
+  const { platformCode, id } = useParams();
+  const [product, setProduct] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [reviews, setReviews] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const [commentPage, setCommentPage] = useState(1);
-  const pageSize = 10;
+  useEffect(() => {
+    let active = true;
+    async function loadDetail() {
+      try {
+        setLoading(true);
+        setError('');
+        const [pRes, sRes, rRes] = await Promise.all([
+          productService.getProductById(id),
+          productService.getSentimentSummary(id).catch(() => null),
+          productService.getProductReviews(id, { page: 1, pageSize: 50 }).catch(() => ({ items: [] })),
+        ]);
+        if (!active) return;
+        setProduct({
+          id: pRes.id,
+          name: pRes.name ?? '',
+          sku: pRes.sku ?? '',
+          storeName: pRes.storeName ?? pRes.store_name ?? '',
+          categoryName: pRes.categoryName ?? pRes.category_name ?? 'Tổng hợp',
+          reviewCount: pRes.reviewCount ?? pRes.review_count ?? 0,
+          averageRating: Number(pRes.averageRating ?? pRes.average_rating ?? 0),
+        });
+        if (sRes) {
+          setSummary({
+            posCount: sRes.posCount ?? sRes.pos_count ?? 0,
+            neuCount: sRes.neuCount ?? sRes.neu_count ?? 0,
+            negCount: sRes.negCount ?? sRes.neg_count ?? 0,
+          });
+        }
+        setReviews((rRes?.items || []).map((r) => ({
+          id: r.id,
+          rating: r.rating ?? 5,
+          commentText: r.commentText ?? r.comment_text ?? '',
+          customerName: r.customerName ?? r.customer_name ?? 'Khách hàng',
+          overallSentiment: r.overallSentiment ?? r.overall_sentiment ?? 'NEU',
+          reviewCreatedAt: r.reviewCreatedAt ?? r.review_created_at ?? null,
+        })));
+      } catch (err) {
+        if (active) setError(err?.message || 'Không tìm thấy sản phẩm.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadDetail();
+    return () => { active = false; };
+  }, [id]);
 
-  const product = useMemo(
-    () => platform?.findProduct(id) || null,
-    [id, platform],
-  );
+  if (loading) {
+    return <div style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>Đang tải chi tiết sản phẩm...</div>;
+  }
 
-  const comments = useMemo(() => {
-    if (!product) return [];
-    const source = platform.generateComments(product);
-    return source.map(normalizeComment);
-  }, [platform, product]);
-
-  const totalCommentPages = Math.max(1, Math.ceil(comments.length / pageSize));
-  const paginatedComments = useMemo(() => {
-    const start = (commentPage - 1) * pageSize;
-    return comments.slice(start, start + pageSize);
-  }, [comments, commentPage, pageSize]);
-
-  if (!platform || !product) {
+  if (error || !product) {
     return (
-      <div className="platform-detail-empty">
-        <MessageSquare size={38} />
-        <strong>Không tìm thấy sản phẩm trên sàn này</strong>
-        <Link to={platform ? `/products/${platformCode}` : '/products'}>Quay lại danh sách sản phẩm</Link>
+      <div style={{ padding: 24, maxWidth: 960, margin: '0 auto' }}>
+        <Link to={`/products/${platformCode}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#4f46e5', textDecoration: 'none', fontSize: 13, fontWeight: 600 }}>
+          <ArrowLeft size={15} /> Quay lại danh sách
+        </Link>
+        <div style={{ marginTop: 20, padding: 20, borderRadius: 10, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>
+          {error || 'Không tìm thấy sản phẩm.'}
+        </div>
       </div>
     );
   }
 
-  const store = platform.stores.find((item) => item.id === product.storeId);
-  const positiveCount = product.posCount ?? comments.filter((item) => item.sentiment === 'POS').length;
-  const neutralCount = product.neuCount ?? comments.filter((item) => item.sentiment === 'NEU').length;
-  const negativeCount = product.negCount ?? comments.filter((item) => item.sentiment === 'NEG').length;
-  const totalSentiments = Math.max(positiveCount + neutralCount + negativeCount, 1);
-  const aspectRows = product.aspectBreakdown?.length
-    ? product.aspectBreakdown
-    : buildAspectBreakdown(comments);
-
   return (
-    <div className={`platform-detail-page platform-detail-page--${platformCode}`}>
-      <Link className="platform-detail-back" to={`/products/${platformCode}`}>
-        <ArrowLeft size={15} /> Quay lại sản phẩm {platform.name}
+    <div style={{ padding: 24, maxWidth: 1100, margin: '0 auto' }}>
+      <Link to={`/products/${platformCode}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#4f46e5', textDecoration: 'none', fontSize: 13, fontWeight: 600, marginBottom: 16 }}>
+        <ArrowLeft size={15} /> Quay lại sản phẩm {platformCode?.toUpperCase()}
       </Link>
 
-      <section className="platform-detail-hero">
-        <img src={product.image} alt={product.name} />
-        <div className="platform-detail-identity">
-          <span>{store?.name || product.storeName} · {platform.name}</span>
-          <h1>{product.name}</h1>
-          <p>SKU: {product.sku || 'N/A'} · Danh mục: {product.categoryName || 'Chưa phân loại'}</p>
-          <strong>{formatPrice(product.price)}</strong>
-        </div>
-        <div className="platform-detail-rating">
-          <strong><Star size={20} fill="currentColor" /> {Number(product.rating || 0).toFixed(1)}</strong>
-          <span>{product.reviewCount ?? comments.length} đánh giá</span>
-        </div>
-      </section>
-
-      <section>
-        <h2 className="platform-detail-heading">Phân bổ cảm xúc tổng quan</h2>
-        <div className="platform-sentiment-grid">
-          <article className="is-positive">
-            <span>Tích cực (POS)</span>
-            <strong>{positiveCount} ({Math.round((positiveCount / totalSentiments) * 100)}%)</strong>
-          </article>
-          <article className="is-neutral">
-            <span>Trung tính (NEU)</span>
-            <strong>{neutralCount} ({Math.round((neutralCount / totalSentiments) * 100)}%)</strong>
-          </article>
-          <article className="is-negative">
-            <span>Tiêu cực (NEG)</span>
-            <strong>{negativeCount} ({Math.round((negativeCount / totalSentiments) * 100)}%)</strong>
-          </article>
-        </div>
-      </section>
-
-      <section className="platform-detail-section">
-        <h2 className="platform-detail-heading"><Sparkles size={16} /> Phân tích khía cạnh</h2>
-        <div className="platform-aspect-table-wrap">
-          <table className="platform-aspect-table">
-            <thead><tr><th>Nhóm</th><th>Khía cạnh</th><th>POS</th><th>NEU</th><th>NEG</th><th>Tổng</th></tr></thead>
-            <tbody>
-              {aspectRows.map((row) => (
-                <tr key={`${row.macroCategory}-${row.microAspect}`}>
-                  <td>{getMacroLabel(row.macroCategory)}</td>
-                  <td>{getAspectLabel(row.microAspect)}</td>
-                  <td className="is-positive">{row.posCount}</td>
-                  <td className="is-neutral">{row.neuCount}</td>
-                  <td className="is-negative">{row.negCount}</td>
-                  <td>{row.totalMentions}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="platform-detail-section">
-        <h2 className="platform-detail-heading"><MessageSquare size={16} /> Phản hồi mẫu ({comments.length})</h2>
-        <div className="platform-comment-list">
-          {paginatedComments.map((comment) => (
-            <article className="platform-comment" key={comment.id}>
-              <span className="platform-comment__avatar">{comment.avatar.toUpperCase()}</span>
-              <div>
-                <header>
-                  <strong>{comment.userName}</strong>
-                  <span>{Array.from({ length: comment.rating }, () => '★').join('')}</span>
-                  <time>{comment.date}</time>
-                </header>
-                <small><CheckCircle2 size={12} /> Đã mua hàng · {comment.variant}</small>
-                <p>{comment.content}</p>
-                <footer>
-                  {comment.aspects.map((aspect, index) => (
-                    <span className={`is-${(aspect.sentiment || comment.sentiment).toLowerCase()}`} key={`${aspect.aspect}-${index}`}>
-                      {aspect.label || getAspectLabel(aspect.aspect)}
-                    </span>
-                  ))}
-                </footer>
-              </div>
-            </article>
-          ))}
-        </div>
-
-        {/* Pagination Bar */}
-        {totalCommentPages > 1 && (
-          <div style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginTop: '20px',
-            paddingTop: '16px',
-            borderTop: '1px solid #e2e8f0',
-            fontSize: '13px',
-            color: '#64748b',
-          }}>
-            <div>
-              Hiển thị {(commentPage - 1) * pageSize + 1} - {Math.min(comments.length, commentPage * pageSize)} trên {comments.length} bình luận
+      <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: 22, marginBottom: 20 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>
+              {product.categoryName} · SKU: {product.sku}
+            </span>
+            <h1 style={{ fontSize: 20, fontWeight: 700, color: '#0f172a', margin: '10px 0 6px' }}>{product.name}</h1>
+            <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>Gian hàng: <strong>{product.storeName}</strong></p>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 24, fontWeight: 700, color: '#d97706', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Star size={20} fill="#d97706" /> {product.averageRating.toFixed(1)}
             </div>
-            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-              <button
-                disabled={commentPage === 1}
-                onClick={() => setCommentPage((p) => Math.max(1, p - 1))}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  background: commentPage === 1 ? '#f8fafc' : '#fff',
-                  cursor: commentPage === 1 ? 'not-allowed' : 'pointer',
-                  opacity: commentPage === 1 ? 0.5 : 1,
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  color: '#334155'
-                }}
-              >
-                <ChevronLeft size={14} /> Trước
-              </button>
+            <div style={{ fontSize: 12.5, color: '#64748b' }}>{product.reviewCount} đánh giá</div>
+          </div>
+        </div>
 
-              {Array.from({ length: totalCommentPages }, (_, i) => i + 1).map((p) => (
-                <button
-                  key={p}
-                  onClick={() => setCommentPage(p)}
-                  style={{
-                    padding: '6px 11px',
-                    borderRadius: '6px',
-                    border: p === commentPage ? '1px solid #4f46e5' : '1px solid #cbd5e1',
-                    background: p === commentPage ? '#4f46e5' : '#fff',
-                    color: p === commentPage ? '#fff' : '#475569',
-                    fontWeight: p === commentPage ? 600 : 500,
-                    fontSize: '12px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {p}
-                </button>
-              ))}
-
-              <button
-                disabled={commentPage === totalCommentPages}
-                onClick={() => setCommentPage((p) => Math.min(totalCommentPages, p + 1))}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  background: commentPage === totalCommentPages ? '#f8fafc' : '#fff',
-                  cursor: commentPage === totalCommentPages ? 'not-allowed' : 'pointer',
-                  opacity: commentPage === totalCommentPages ? 0.5 : 1,
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  color: '#334155'
-                }}
-              >
-                Sau <ChevronRight size={14} />
-              </button>
-            </div>
+        {summary && (
+          <div style={{ display: 'flex', gap: 12, marginTop: 16, paddingTop: 14, borderTop: '1px solid #f1f5f9', fontSize: 12.5 }}>
+            <span style={{ padding: '4px 10px', borderRadius: 8, background: '#dcfce7', color: '#166534', fontWeight: 600 }}>Tích cực: {summary.posCount}</span>
+            <span style={{ padding: '4px 10px', borderRadius: 8, background: '#fef9c3', color: '#854d0e', fontWeight: 600 }}>Trung tính: {summary.neuCount}</span>
+            <span style={{ padding: '4px 10px', borderRadius: 8, background: '#fee2e2', color: '#b91c1c', fontWeight: 600 }}>Tiêu cực: {summary.negCount}</span>
           </div>
         )}
-      </section>
+      </div>
+
+      <h2 style={{ fontSize: 15.5, fontWeight: 600, color: '#1e293b', marginBottom: 12 }}>
+        <MessageSquare size={16} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+        Đánh giá khách hàng ({reviews.length})
+      </h2>
+
+      {reviews.length === 0 ? (
+        <div style={{ background: '#fff', padding: 32, borderRadius: 12, border: '1px solid #e2e8f0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+          Chưa có đánh giá nào cho sản phẩm này.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {reviews.map((r) => (
+            <div key={r.id} style={{ background: '#fff', padding: 16, borderRadius: 10, border: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 12.5 }}>
+                <strong>{r.customerName} · {'⭐'.repeat(r.rating)}</strong>
+                <span style={{ fontWeight: 600, color: r.overallSentiment === 'POS' ? '#16a34a' : r.overallSentiment === 'NEG' ? '#dc2626' : '#64748b' }}>
+                  {r.overallSentiment}
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, color: '#334155', lineHeight: 1.55 }}>{r.commentText}</p>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
-

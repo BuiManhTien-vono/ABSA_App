@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  Headset, CheckCircle2, Clock, AlertTriangle, LayoutGrid, Table2, X,
-  CircleAlert, ArrowRight, UserCheck, RefreshCw, Zap, Plus, Sparkles
+  Headset, CheckCircle2, Clock, LayoutGrid, Table2, X,
+  CircleAlert, Sparkles, Database, AlertCircle
 } from 'lucide-react';
 import ticketService from '../services/ticketService';
+import storeService from '../services/storeService';
 import './TicketsPage.css';
 
 const PRIORITY_BADGE = {
@@ -27,127 +28,8 @@ const KANBAN_COLUMNS = [
   { key: 'CLOSED', label: 'Đã đóng', cls: 'kanban-column--closed', icon: CheckCircle2 },
 ];
 
-const DEFAULT_MOCK_TICKETS = [
-  {
-    id: 'ticket-101',
-    customerName: 'Nguyễn Thu Hà',
-    reviewRating: 1,
-    reviewComment: 'Tai nghe dùng 1 tiếng là sụt pin tắt nguồn! Chat với shop không ai trả lời.',
-    productName: 'Tai Nghe True Wireless Chống Ồn',
-    storeName: 'Điện Tử Digital World',
-    priority: 'URGENT',
-    status: 'OPEN',
-    assignedToName: 'Trần Văn Nam (CSKH)',
-    createdAt: '2026-09-14T10:30:00',
-    aiAnalysis: 'Lỗi thời lượng pin nghiêm trọng. Khách hàng bức xúc tột độ có thể đánh giá tiêu cực trên MXH.'
-  },
-  {
-    id: 'ticket-102',
-    customerName: 'Đặng Minh Quân',
-    reviewRating: 2,
-    reviewComment: 'Giao nhầm size tã bỉm rồi shop ơi! Đặt size L mà giao size M cho bé.',
-    productName: 'Tã Bỉm Trẻ Em Cao Cấp',
-    storeName: 'Mẹ & Bé Paradise',
-    priority: 'HIGH',
-    status: 'OPEN',
-    assignedToName: 'Lê Mỹ Duyên',
-    createdAt: '2026-09-14T11:15:00',
-    aiAnalysis: 'Giao nhầm phân loại hàng. Đề xuất đổi hàng hỏa tốc trong ngày.'
-  },
-  {
-    id: 'ticket-103',
-    customerName: 'Bùi Việt Hùng',
-    reviewRating: 1,
-    reviewComment: 'Bị liệt phím Space sau 3 ngày sử dụng! Đề nghị shop cho đổi bảo hành gấp.',
-    productName: 'Bàn Phím Cơ Bluetooth K87',
-    storeName: 'Điện Tử Digital World',
-    priority: 'URGENT',
-    status: 'IN_PROGRESS',
-    assignedToName: 'Nguyễn Văn Nam (CSKH)',
-    createdAt: '2026-09-14T09:00:00',
-    aiAnalysis: 'Lỗi phần cứng sản phẩm. Đã liên hệ shipper lấy hàng về bảo hành 1-1.'
-  },
-  {
-    id: 'ticket-104',
-    customerName: 'Đỗ Đức Anh',
-    reviewRating: 3,
-    reviewComment: 'Áo mỏng hơn hình quảng cáo, chỉ thừa ở cổ áo tương đối nhiều.',
-    productName: 'Áo Phông Cotton Nam Premium',
-    storeName: 'Thời Trang Nam Urban',
-    priority: 'MEDIUM',
-    status: 'IN_PROGRESS',
-    assignedToName: 'Phạm Thu Thảo',
-    createdAt: '2026-09-13T16:20:00',
-    aiAnalysis: 'Khách hàng nhận xét chất lượng ở mức trung bình. Đã gửi tin nhắn tư vấn và mã bù 10%.'
-  },
-  {
-    id: 'ticket-105',
-    customerName: 'Phạm Quốc Bảo',
-    reviewRating: 2,
-    reviewComment: 'Bọc hàng sơ sài quá, hộp đựng giày bị móp bẹp gí góc.',
-    productName: 'Giày Sneaker Thể Thao Nam',
-    storeName: 'Thể Thao & Outdoor Pro',
-    priority: 'HIGH',
-    status: 'RESOLVED',
-    assignedToName: 'Lê Mỹ Duyên',
-    createdAt: '2026-09-13T08:45:00',
-    resolutionNotes: 'Đã gọi điện xin lỗi khách hàng, tặng Voucher 20k và đóng gói lại chống sốc cho đơn sau.'
-  },
-  {
-    id: 'ticket-106',
-    customerName: 'Nguyễn Khánh Duy',
-    reviewRating: 1,
-    reviewComment: 'Hàng móp vỏ hộp, nhắn tin hỗ trợ cả ngày không thấy shop nào thèm reply.',
-    productName: 'Son Kem Lỳ Velvet Tint',
-    storeName: 'Sức Khỏe & Làm Đẹp Care',
-    priority: 'MEDIUM',
-    status: 'CLOSED',
-    assignedToName: 'Phạm Thu Thảo',
-    createdAt: '2026-09-12T14:10:00',
-    resolutionNotes: 'Đã hoàn tất gửi quà bù đắp và khách hàng chấp nhận sửa lại đánh giá thành 5 sao.'
-  }
-];
-
 function getInitial(name) {
   return (name || 'U').charAt(0).toUpperCase();
-}
-
-import { LAZADA_STORES } from '../data/lazadaData';
-import { SHOPEE_STORES } from '../data/shopeeData';
-import { TIKTOK_SHOP_STORES } from '../data/tiktokShopData';
-
-function getConnectedStoreNames() {
-  const names = [];
-  try {
-    const connections = JSON.parse(localStorage.getItem('connectedPlatforms') || '{}');
-    if (connections.lazada?.connected) {
-      const selectedIds = Array.isArray(connections.lazada?.stores) ? connections.lazada.stores.map(String) : [];
-      LAZADA_STORES.forEach(s => {
-        if (selectedIds.length === 0 || selectedIds.includes(String(s.id))) {
-          names.push(s.name);
-        }
-      });
-    }
-    if (connections.shopee?.connected || localStorage.getItem('shopeeActivated') === 'true') {
-      const selectedIds = Array.isArray(connections.shopee?.stores) ? connections.shopee.stores.map(String) : [];
-      SHOPEE_STORES.forEach(s => {
-        if (selectedIds.length === 0 || selectedIds.includes(String(s.id))) {
-          names.push(s.name);
-        }
-      });
-    }
-    if (connections['tiktok-shop']?.connected) {
-      const selectedIds = Array.isArray(connections['tiktok-shop']?.stores) ? connections['tiktok-shop'].stores.map(String) : [];
-      TIKTOK_SHOP_STORES.forEach(s => {
-        if (selectedIds.length === 0 || selectedIds.includes(String(s.id))) {
-          names.push(s.name);
-        }
-      });
-    }
-  } catch (e) {
-    console.error(e);
-  }
-  return names;
 }
 
 function mapTicketDto(t) {
@@ -187,6 +69,8 @@ export default function TicketsPage() {
   const [tickets, setTickets] = useState([]);
   const [serverStats, setServerStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [seeding, setSeeding] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
@@ -199,28 +83,31 @@ export default function TicketsPage() {
   async function loadData() {
     try {
       setLoading(true);
+      setErrorMessage('');
       const [tRes, sRes] = await Promise.all([
-        ticketService.getTickets({ pageSize: 100, status: statusFilter }).catch(() => null),
+        ticketService.getTickets({ pageSize: 100, status: statusFilter || undefined }),
         ticketService.getStats().catch(() => null),
       ]);
       if (sRes) setServerStats(sRes);
-
-      let rawItems;
-      if (tRes && Array.isArray(tRes.items)) {
-        rawItems = tRes.items.map(mapTicketDto);
-      } else {
-        const connectedNames = getConnectedStoreNames();
-        rawItems = connectedNames.length > 0
-          ? DEFAULT_MOCK_TICKETS.filter(t => connectedNames.includes(t.storeName))
-          : [];
-      }
-
-      setTickets(rawItems);
+      setTickets(Array.isArray(tRes?.items) ? tRes.items.map(mapTicketDto) : []);
     } catch (err) {
       console.error(err);
+      setErrorMessage(err?.message || 'Không thể tải danh sách Ticket từ máy chủ.');
       setTickets([]);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleSeedSampleCatalog() {
+    try {
+      setSeeding(true);
+      await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
+      await loadData();
+    } catch (err) {
+      setErrorMessage('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setSeeding(false);
     }
   }
 
@@ -299,7 +186,7 @@ export default function TicketsPage() {
   return (
     <div className="tickets-page">
       {/* Header */}
-      <div className="tickets-page__header">
+      <div className="tickets-page__header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 className="tickets-page__title">
             <Headset size={22} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />
@@ -307,7 +194,24 @@ export default function TicketsPage() {
           </h1>
           <p className="tickets-page__subtitle">Tự động tạo ticket từ đánh giá tiêu cực · Phân công & theo dõi tiến độ xử lý khiếu nại</p>
         </div>
+        {tickets.length === 0 && !loading && (
+          <button type="button" className="btn btn--secondary btn--sm" onClick={handleSeedSampleCatalog} disabled={seeding}>
+            <Database size={14} /> {seeding ? 'Đang khởi tạo...' : 'Khởi tạo dữ liệu mẫu'}
+          </button>
+        )}
       </div>
+
+      {errorMessage && (
+        <div role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 14px', marginBottom: 16, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 13 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertCircle size={16} />
+            {errorMessage}
+          </span>
+          <button type="button" onClick={loadData} style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid #fca5a5', background: '#fff', color: '#b91c1c', fontWeight: 600, cursor: 'pointer' }}>
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {/* Stats Grid */}
       <div className="tickets-stats stagger-children">

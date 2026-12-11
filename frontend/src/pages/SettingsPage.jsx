@@ -23,8 +23,8 @@ export default function SettingsPage() {
     try {
       setSubmitting(true);
       await userService.changePassword({
-        currentPassword: passData.currentPassword,
-        newPassword: passData.newPassword,
+        current_password: passData.currentPassword,
+        new_password: passData.newPassword,
       });
       setMessage('Đổi mật khẩu thành công!');
       setPassData({ currentPassword: '', newPassword: '', confirmPassword: '' });

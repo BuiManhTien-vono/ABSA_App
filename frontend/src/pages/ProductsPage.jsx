@@ -1,466 +1,279 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { Package, Store, ChevronRight, ShoppingBag, BarChart3, Search, X, Star } from 'lucide-react';
+import {
+  Package, Store, ChevronRight, ShoppingBag, BarChart3, Search, X, Star, Database, AlertCircle
+} from 'lucide-react';
 import storeService from '../services/storeService';
-import { SHOPEE_STORES, STORE_CATEGORIES, getProductsForCategory } from '../data/shopeeData';
-import { LAZADA_STORES, LAZADA_STORE_CATEGORIES, getLazadaProductsForCategory } from '../data/lazadaData';
-import { TIKTOK_SHOP_STORES, TIKTOK_SHOP_STORE_CATEGORIES, getTikTokShopProductsForCategory } from '../data/tiktokShopData';
+import productService from '../services/productService';
 
-// Helper: read connected platforms from localStorage
-function getConnectedPlatforms() {
-  try {
-    return JSON.parse(localStorage.getItem('connectedPlatforms') || '{}');
-  } catch { return {}; }
+const PLATFORM_STYLE = {
+  SHOPEE: { name: 'Shopee Việt Nam', slug: 'shopee', icon: '🛒', color: '#ee4d2d' },
+  LAZADA: { name: 'Lazada Việt Nam', slug: 'lazada', icon: '🏪', color: '#0f146d' },
+  TIKI: { name: 'Tiki Việt Nam', slug: 'tiki', icon: '📘', color: '#0b74e5' },
+  TIKTOK_SHOP: { name: 'TikTok Shop Việt Nam', slug: 'tiktok-shop', icon: '🎵', color: '#111827' },
+};
+
+function normalizeStore(s) {
+  const code = String(s.platformCode ?? s.platform_code ?? '').toUpperCase();
+  return {
+    id: s.id,
+    storeName: s.storeName ?? s.store_name ?? '',
+    platformCode: code,
+    platformName: s.platformName ?? s.platform_name ?? PLATFORM_STYLE[code]?.name ?? 'Sàn TMĐT',
+    storeCodeOnPlatform: s.storeCodeOnPlatform ?? s.store_code_on_platform ?? '',
+    status: String(s.status ?? 'CONNECTED').toUpperCase(),
+    productCount: s.productCount ?? s.product_count ?? 0,
+    reviewCount: s.reviewCount ?? s.review_count ?? 0,
+  };
 }
 
-// Platform info
-const PLATFORM_INFO = {
-  shopee: {
-    name: 'Shopee Việt Nam',
-    icon: '🛒',
-    color: '#ee4d2d',
-    gradient: 'linear-gradient(135deg, #ee4d2d, #ff6633)',
-    getStores: () => SHOPEE_STORES,
-    getCategories: () => STORE_CATEGORIES,
-    getProducts: (storeId, categoryId) => getProductsForCategory(storeId, categoryId, { includeComments: false }),
-  },
-  lazada: {
-    name: 'Lazada Việt Nam',
-    icon: '🏪',
-    color: '#0f146d',
-    gradient: 'linear-gradient(135deg, #0f146d, #2b31a6)',
-    getStores: () => LAZADA_STORES,
-    getCategories: () => LAZADA_STORE_CATEGORIES,
-    getProducts: getLazadaProductsForCategory,
-  },
-  'tiktok-shop': {
-    name: 'TikTok Shop Việt Nam',
-    icon: '🎵',
-    color: '#111827',
-    gradient: 'linear-gradient(135deg, #111827, #374151)',
-    getStores: () => TIKTOK_SHOP_STORES,
-    getCategories: () => TIKTOK_SHOP_STORE_CATEGORIES,
-    getProducts: getTikTokShopProductsForCategory,
-  },
-};
+function normalizeProduct(p) {
+  const code = String(p.platformCode ?? p.platform_code ?? '').toUpperCase();
+  return {
+    id: p.id,
+    storeId: p.storeId ?? p.store_id,
+    storeName: p.storeName ?? p.store_name ?? 'Gian hàng',
+    platformCode: code,
+    sku: p.sku ?? '',
+    name: p.name ?? '',
+    categoryName: p.categoryName ?? p.category_name ?? 'Tổng hợp',
+    reviewCount: p.reviewCount ?? p.review_count ?? 0,
+    averageRating: Number(p.averageRating ?? p.average_rating ?? 0),
+  };
+}
 
 export default function ProductsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchQuery = (searchParams.get('search') || '').trim();
-  const connectedPlatforms = useMemo(() => getConnectedPlatforms(), []);
-  const [apiStores, setApiStores] = useState([]);
+
+  const [stores, setStores] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [seeding, setSeeding] = useState(false);
+  const [error, setError] = useState('');
+  const [localSearch, setLocalSearch] = useState(searchQuery);
 
   useEffect(() => {
-    let active = true;
-    storeService.getStores({ pageSize: 50 })
-      .then((res) => {
-        if (!active) return;
-        const items = (res?.items || []).map((s) => ({
-          id: s.id,
-          storeName: s.storeName ?? s.store_name ?? '',
-          platformName: s.platformName ?? s.platform_name ?? 'Sàn TMĐT',
-          platformCode: (s.platformCode ?? s.platform_code ?? '').toLowerCase(),
-          storeCodeOnPlatform: s.storeCodeOnPlatform ?? s.store_code_on_platform ?? '',
-          productCount: s.productCount ?? s.product_count ?? 0,
-          reviewCount: s.reviewCount ?? s.review_count ?? 0,
-        }));
-        setApiStores(items);
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, []);
-
-  // Search across all platforms and products if searchQuery is provided
-  const searchResults = useMemo(() => {
-    if (!searchQuery) return [];
-    const query = searchQuery.toLowerCase();
-    const results = [];
-
-    // Collect products from all platforms
-    Object.entries(PLATFORM_INFO).forEach(([pCode, pInfo]) => {
-      const stores = pInfo.getStores();
-      const categories = pInfo.getCategories();
-
-      stores.forEach((store) => {
-        const storeCats = categories[store.id] || [];
-        storeCats.forEach((cat) => {
-          const prods = pInfo.getProducts(store.id, cat.id);
-          prods.forEach((prod) => {
-            const matchName = prod.name?.toLowerCase().includes(query);
-            const matchStore = store.name?.toLowerCase().includes(query);
-            const matchCat = cat.name?.toLowerCase().includes(query);
-            if (matchName || matchStore || matchCat) {
-              results.push({
-                ...prod,
-                platformCode: pCode,
-                platformName: pInfo.name,
-                platformIcon: pInfo.icon,
-                storeName: store.name,
-                categoryName: cat.name,
-              });
-            }
-          });
-        });
-      });
-    });
-
-    return results;
+    setLocalSearch(searchQuery);
   }, [searchQuery]);
 
-  const connectedList = useMemo(() => {
-    return Object.entries(connectedPlatforms)
-      .filter(([, v]) => v.connected)
-      .map(([code, data]) => {
-        const info = PLATFORM_INFO[code];
-        if (!info) return null;
-        const allStores = info.getStores();
-        const connectedStoreIds = Array.isArray(data.stores) ? data.stores : [];
-        const connectedStores = connectedStoreIds.length
-          ? allStores.filter((s) => connectedStoreIds.includes(s.id))
-          : allStores;
-        const categories = info.getCategories();
-        const totalCategories = connectedStores.reduce(
-          (sum, s) => sum + (categories[s.id]?.length || 0), 0
-        );
-        const totalReviews = connectedStores.reduce((sum, s) => {
-          const cats = categories[s.id] || [];
-          return sum + cats.reduce((catSum, cat) => {
-            const prods = info.getProducts(s.id, cat.id);
-            return catSum + prods.reduce((pSum, p) => pSum + (p.reviewCount || 0), 0);
-          }, 0);
-        }, 0);
-        const avgRating = connectedStores.length > 0
-          ? (connectedStores.reduce((sum, s) => sum + (s.rating || 0), 0) / connectedStores.length).toFixed(1)
-          : '0.0';
-
-        return {
-          code,
-          ...info,
-          connectedAt: data.connectedAt,
-          storeCount: connectedStores.length,
-          totalCategories,
-          totalReviews,
-          avgRating,
-          stores: connectedStores,
-        };
-      })
-      .filter(Boolean);
-
-    if (list.length === 0) {
-      // Demo Fallback
-      list = [
-        {
-          code: 'shopee',
-          ...PLATFORM_INFO.shopee,
-          connectedAt: new Date().toISOString(),
-          storeCount: 3,
-          totalCategories: 3 * STORE_CATEGORIES['spe-01']?.length || 15,
-          totalReviews: SHOPEE_STORES.slice(0, 3).reduce((sum, s) => sum + s.reviewCount, 0),
-          avgRating: '4.8',
-          stores: SHOPEE_STORES.slice(0, 3),
-        },
-        {
-          code: 'lazada',
-          ...PLATFORM_INFO.lazada,
-          connectedAt: new Date().toISOString(),
-          storeCount: 3,
-          totalCategories: 3 * LAZADA_STORE_CATEGORIES['lzd-01']?.length || 15,
-          totalReviews: LAZADA_STORES.slice(0, 3).reduce((sum, s) => sum + (s.reviewCount || 450), 0),
-          avgRating: '4.7',
-          stores: LAZADA_STORES.slice(0, 3),
-        },
-        {
-          code: 'tiktok-shop',
-          ...PLATFORM_INFO['tiktok-shop'],
-          connectedAt: new Date().toISOString(),
-          storeCount: 2,
-          totalCategories: 2 * TIKTOK_SHOP_STORE_CATEGORIES['tts-01']?.length || 10,
-          totalReviews: TIKTOK_SHOP_STORES.slice(0, 2).reduce((sum, s) => sum + s.reviewCount, 0),
-          avgRating: '4.9',
-          stores: TIKTOK_SHOP_STORES.slice(0, 2),
-        },
-      ];
+  async function loadData(query = searchQuery) {
+    try {
+      setLoading(true);
+      setError('');
+      const [sRes, pRes] = await Promise.all([
+        storeService.getStores({ pageSize: 100 }),
+        productService.getProducts({ page: 1, pageSize: 100, search: query || undefined }),
+      ]);
+      setStores((sRes?.items || []).map(normalizeStore));
+      setProducts((pRes?.items || []).map(normalizeProduct));
+    } catch (err) {
+      setError(err?.message || 'Không thể tải danh sách sản phẩm từ máy chủ.');
+    } finally {
+      setLoading(false);
     }
-    return list;
-  }, [connectedPlatforms]);
+  }
 
-  const totalStores = connectedList.reduce((s, p) => s + p.storeCount, 0);
-  const totalReviews = connectedList.reduce((s, p) => s + p.totalReviews, 0);
+  useEffect(() => {
+    loadData(searchQuery);
+  }, [searchQuery]);
+
+  async function handleSeedSampleCatalog() {
+    try {
+      setSeeding(true);
+      await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
+      await loadData(searchQuery);
+    } catch (err) {
+      setError('Khởi tạo dữ liệu mẫu thất bại: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setSeeding(false);
+    }
+  }
+
+  const platformGroups = useMemo(() => {
+    const map = new Map();
+    stores.forEach((st) => {
+      const code = st.platformCode || 'OTHER';
+      if (!map.has(code)) {
+        const meta = PLATFORM_STYLE[code] || { name: st.platformName, slug: code.toLowerCase(), icon: '🏬', color: '#4f46e5' };
+        map.set(code, { code, ...meta, stores: [], productCount: 0, reviewCount: 0 });
+      }
+      const grp = map.get(code);
+      grp.stores.push(st);
+      grp.productCount += st.productCount || 0;
+      grp.reviewCount += st.reviewCount || 0;
+    });
+    return Array.from(map.values());
+  }, [stores]);
+
+  const totalProducts = stores.reduce((sum, s) => sum + (s.productCount || 0), 0) || products.length;
+  const totalReviews = stores.reduce((sum, s) => sum + (s.reviewCount || 0), 0);
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    const q = localSearch.trim();
+    setSearchParams(q ? { search: q } : {});
+  };
 
   return (
-    <div style={{ padding: '24px', maxWidth: '1200px', margin: '0 auto' }}>
+    <div style={{ padding: 24, maxWidth: 1200, margin: '0 auto' }}>
       {/* Header */}
-      <div style={{ marginBottom: '28px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
+      <div style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
         <div>
-          <h1 style={{ fontSize: '22px', fontWeight: 700, margin: 0, color: '#0f172a' }}>
-            Quản lý Sản phẩm
-          </h1>
-          <p style={{ fontSize: '13px', color: '#64748b', margin: '4px 0 0 0' }}>
-            Theo dõi sản phẩm và tổng hợp cảm xúc khách hàng từ các sàn TMĐT đã kết nối
+          <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0, color: '#0f172a' }}>Quản lý Sản phẩm</h1>
+          <p style={{ fontSize: 13, color: '#64748b', margin: '4px 0 0' }}>
+            Theo dõi danh mục sản phẩm và chất lượng đánh giá đồng bộ từ SQL Server
           </p>
         </div>
 
-        {searchQuery && (
-          <div style={{
-            display: 'inline-flex', alignItems: 'center', gap: '8px',
-            background: '#e0e7ff', color: '#4338ca', padding: '6px 14px', borderRadius: '20px', fontSize: '13px', fontWeight: 600,
-          }}>
-            <Search size={14} />
-            <span>Kết quả tìm kiếm cho: "{searchQuery}" ({searchResults.length})</span>
+        <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ position: 'relative' }}>
+            <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+            <input
+              type="text"
+              placeholder="Tìm theo tên sản phẩm hoặc SKU..."
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              style={{ padding: '8px 12px 8px 32px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, minWidth: 250 }}
+            />
+          </div>
+          {searchQuery && (
             <button
               type="button"
-              onClick={() => setSearchParams({})}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex', color: '#4338ca' }}
+              onClick={() => { setLocalSearch(''); setSearchParams({}); }}
+              style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}
               title="Xóa tìm kiếm"
             >
               <X size={14} />
             </button>
-          </div>
-        )}
-      </div>
-
-      {/* When search is active, show search results */}
-      {searchQuery ? (
-        <div style={{ marginBottom: '36px' }}>
-          {searchResults.length === 0 ? (
-            <div style={{
-              background: '#fff', padding: '48px 24px', textAlign: 'center', borderRadius: '12px', border: '1px solid #e2e8f0', color: '#64748b'
-            }}>
-              <Package size={40} style={{ color: '#cbd5e1', marginBottom: '8px' }} />
-              <h3 style={{ fontSize: '15px', color: '#334155', margin: '0 0 6px' }}>Không tìm thấy sản phẩm nào</h3>
-              <p style={{ fontSize: '13px', margin: 0 }}>Vui lòng thử lại với từ khóa khác hoặc xóa bộ lọc tìm kiếm.</p>
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
-              {searchResults.map((prod) => (
-                <div
-                  key={`${prod.platformCode}-${prod.id}`}
-                  onClick={() => navigate(`/products/${prod.platformCode}/${prod.id}`)}
-                  style={{
-                    background: '#fff',
-                    borderRadius: '12px',
-                    border: '1px solid #e2e8f0',
-                    padding: '16px',
-                    cursor: 'pointer',
-                    transition: 'all 180ms ease',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.transform = 'translateY(-2px)';
-                    e.currentTarget.style.boxShadow = '0 6px 18px rgba(0,0,0,0.07)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.transform = 'none';
-                    e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.03)';
-                  }}
-                >
-                  <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '12px' }}>
-                    <img
-                      src={prod.image}
-                      alt={prod.name}
-                      style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #f1f5f9' }}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{
-                        display: 'inline-block', fontSize: '10.5px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px',
-                        background: prod.platformCode === 'shopee' ? '#fff1f0' : prod.platformCode === 'lazada' ? '#eff6ff' : '#f8fafc',
-                        color: prod.platformCode === 'shopee' ? '#e11d48' : prod.platformCode === 'lazada' ? '#1d4ed8' : '#0f172a',
-                        marginBottom: '4px'
-                      }}>
-                        {prod.platformIcon} {prod.platformName}
-                      </span>
-                      <h4 style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {prod.name}
-                      </h4>
-                    </div>
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '10px' }}>
-                    <span>{prod.storeName}</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 600, color: '#d97706' }}>
-                      <Star size={13} fill="#d97706" /> {prod.rating} ({prod.reviewCount})
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
           )}
-        </div>
-      ) : null}
-
-      {/* Summary Stats */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px', marginBottom: '32px' }}>
-        <div style={{
-          background: 'linear-gradient(135deg, #f0f4ff, #e8ecff)',
-          padding: '20px', borderRadius: '12px', border: '1px solid #c7d2fe',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-            <ShoppingBag size={18} style={{ color: '#4f46e5' }} />
-            <span style={{ fontSize: '12px', color: '#6366f1', fontWeight: 600 }}>Sàn kết nối</span>
-          </div>
-          <div style={{ fontSize: '28px', fontWeight: 800, color: '#312e81' }}>{connectedList.length}</div>
-        </div>
-        <div style={{
-          background: 'linear-gradient(135deg, #f0fdf4, #dcfce7)',
-          padding: '20px', borderRadius: '12px', border: '1px solid #bbf7d0',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-            <Store size={18} style={{ color: '#16a34a' }} />
-            <span style={{ fontSize: '12px', color: '#15803d', fontWeight: 600 }}>Tổng cửa hàng</span>
-          </div>
-          <div style={{ fontSize: '28px', fontWeight: 800, color: '#14532d' }}>{totalStores}</div>
-        </div>
-        <div style={{
-          background: 'linear-gradient(135deg, #fffbeb, #fef3c7)',
-          padding: '20px', borderRadius: '12px', border: '1px solid #fde68a',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-            <BarChart3 size={18} style={{ color: '#d97706' }} />
-            <span style={{ fontSize: '12px', color: '#b45309', fontWeight: 600 }}>Tổng đánh giá</span>
-          </div>
-          <div style={{ fontSize: '28px', fontWeight: 800, color: '#78350f' }}>{totalReviews.toLocaleString()}</div>
-        </div>
+        </form>
       </div>
 
-      {/* Connected Platforms */}
-      {connectedList.length === 0 ? (
-        <div style={{
-          background: '#fff', padding: '64px 32px', textAlign: 'center',
-          borderRadius: '12px', border: '1px solid #e2e8f0',
-        }}>
-          <Package size={48} style={{ color: '#cbd5e1', marginBottom: '12px' }} />
-          <h3 style={{ fontSize: '16px', fontWeight: 600, color: '#475569', margin: '0 0 6px 0' }}>
-            Chưa kết nối sàn TMĐT nào
-          </h3>
-          <p style={{ fontSize: '13px', color: '#94a3b8', margin: '0 0 16px 0' }}>
-            Hãy đến trang <Link to="/connect" style={{ color: '#4f46e5', fontWeight: 500 }}>Kết nối sàn</Link> để bắt đầu
-          </p>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {connectedList.map((platform) => (
-            <div
-              key={platform.code}
-              onClick={() => navigate(`/products/${platform.code}`)}
-              style={{
-                background: '#fff',
-                borderRadius: '14px',
-                border: '1px solid #e2e8f0',
-                overflow: 'hidden',
-                cursor: 'pointer',
-                transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'translateY(-2px)';
-                e.currentTarget.style.boxShadow = `0 8px 24px ${platform.color}15`;
-                e.currentTarget.style.borderColor = platform.color;
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.transform = 'none';
-                e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.04)';
-                e.currentTarget.style.borderColor = '#e2e8f0';
-              }}
-            >
-              {/* Platform gradient header */}
-              <div style={{
-                background: platform.gradient, padding: '18px 24px',
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                  <span style={{ fontSize: '32px' }}>{platform.icon}</span>
-                  <div>
-                    <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#fff', margin: 0 }}>
-                      {platform.name}
-                    </h2>
-                    <span style={{ fontSize: '12px', color: 'rgba(255,255,255,0.8)' }}>
-                      Kết nối: {platform.connectedAt ? new Date(platform.connectedAt).toLocaleDateString('vi-VN') : '—'}
-                    </span>
-                  </div>
-                </div>
-                <div style={{
-                  display: 'flex', alignItems: 'center', gap: '6px',
-                  background: 'rgba(255,255,255,0.2)', padding: '8px 16px',
-                  borderRadius: '20px', color: '#fff', fontSize: '13px', fontWeight: 600,
-                }}>
-                  Xem sản phẩm <ChevronRight size={16} />
-                </div>
-              </div>
-
-              {/* Stats row */}
-              <div style={{
-                display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)',
-                gap: '1px', background: '#f1f5f9',
-              }}>
-                {[
-                  { label: 'Cửa hàng', value: platform.storeCount, color: '#4f46e5' },
-                  { label: 'Danh mục', value: platform.totalCategories, color: '#0ea5e9' },
-                  { label: 'Đánh giá', value: platform.totalReviews.toLocaleString(), color: '#f59e0b' },
-                  { label: 'Rating TB', value: `⭐ ${platform.avgRating}`, color: '#10b981' },
-                ].map((stat, i) => (
-                  <div key={i} style={{ background: '#fff', padding: '16px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 500, marginBottom: '4px' }}>{stat.label}</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: stat.color }}>{stat.value}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Store previews */}
-              <div style={{ padding: '14px 24px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {platform.stores.slice(0, 6).map((s) => (
-                  <span key={s.id} style={{
-                    fontSize: '12px', padding: '4px 10px', borderRadius: '16px',
-                    background: '#f1f5f9', color: '#475569', fontWeight: 500,
-                    display: 'inline-flex', alignItems: 'center', gap: '4px',
-                  }}>
-                    {s.avatar} {s.name}
-                  </span>
-                ))}
-                {platform.stores.length > 6 && (
-                  <span style={{ fontSize: '12px', color: '#94a3b8', alignSelf: 'center' }}>
-                    +{platform.stores.length - 6} khác
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
+      {error && (
+        <div role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', marginBottom: 20, borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 13 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertCircle size={16} />
+            {error}
+          </span>
+          <button type="button" onClick={() => loadData(searchQuery)} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #fca5a5', background: '#fff', color: '#b91c1c', fontWeight: 600, cursor: 'pointer' }}>
+            Thử lại
+          </button>
         </div>
       )}
 
-      {!searchQuery && apiStores.length > 0 && (
-        <div style={{ marginTop: '28px' }}>
-          <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a', margin: '0 0 12px 0' }}>
-            Cửa hàng kết nối qua API ({apiStores.length})
-          </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
-            {apiStores.map((s) => (
-              <div
-                key={s.id}
-                onClick={() => navigate(`/products/store/${s.id}`)}
-                style={{
-                  background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '18px',
-                  cursor: 'pointer', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#4f46e5', background: '#eef2ff', padding: '3px 10px', borderRadius: '999px' }}>
-                    {s.platformName}
-                  </span>
-                  <span style={{ fontSize: '12px', color: '#64748b', fontFamily: 'monospace' }}>{s.storeCodeOnPlatform}</span>
-                </div>
-                <div style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a', marginBottom: '10px' }}>
-                  {s.storeName}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px', color: '#475569' }}>
-                  <span>{s.productCount} sản phẩm • {s.reviewCount} đánh giá</span>
-                  <span style={{ color: '#4f46e5', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    Mở shop <ChevronRight size={14} />
-                  </span>
-                </div>
-              </div>
-            ))}
+      {/* Summary Stats */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 28 }}>
+        <div style={{ background: '#fff', padding: 18, borderRadius: 12, border: '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, color: '#4f46e5', fontSize: 12, fontWeight: 600 }}>
+            <ShoppingBag size={16} /> Gian hàng kết nối
+          </div>
+          <div style={{ fontSize: 24, fontWeight: 700, color: '#0f172a' }}>{stores.length}</div>
+        </div>
+        <div style={{ background: '#fff', padding: 18, borderRadius: 12, border: '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, color: '#0284c7', fontSize: 12, fontWeight: 600 }}>
+            <Package size={16} /> Sản phẩm đồng bộ
+          </div>
+          <div style={{ fontSize: 24, fontWeight: 700, color: '#0f172a' }}>{totalProducts.toLocaleString('vi-VN')}</div>
+        </div>
+        <div style={{ background: '#fff', padding: 18, borderRadius: 12, border: '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, color: '#059669', fontSize: 12, fontWeight: 600 }}>
+            <BarChart3 size={16} /> Tổng đánh giá
+          </div>
+          <div style={{ fontSize: 24, fontWeight: 700, color: '#0f172a' }}>{totalReviews.toLocaleString('vi-VN')}</div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div style={{ padding: 48, textAlign: 'center', color: '#64748b' }}>Đang tải danh sách sản phẩm...</div>
+      ) : stores.length === 0 && products.length === 0 ? (
+        <div data-testid="products-empty-state" style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: '48px 24px', textAlign: 'center' }}>
+          <Package size={42} style={{ color: '#94a3b8', marginBottom: 12 }} />
+          <h3 style={{ margin: '0 0 8px', fontSize: 16, color: '#0f172a' }}>Chưa có sản phẩm nào trong hệ thống</h3>
+          <p style={{ margin: '0 auto 20px', maxWidth: 460, fontSize: 13, color: '#64748b', lineHeight: 1.6 }}>
+            Kết nối gian hàng hoặc khởi tạo bộ dữ liệu mẫu thật vào SQL Server để xem danh mục sản phẩm và phân tích ABSA.
+          </p>
+          <div style={{ display: 'inline-flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              onClick={handleSeedSampleCatalog}
+              disabled={seeding}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
+            >
+              <Database size={15} />
+              {seeding ? 'Đang khởi tạo...' : 'Khởi tạo dữ liệu mẫu'}
+            </button>
+            <Link
+              to="/connect"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 18px', borderRadius: 8, background: '#4f46e5', color: '#fff', textDecoration: 'none', fontWeight: 600, fontSize: 13 }}
+            >
+              <Store size={15} /> Kết nối Gian hàng
+            </Link>
           </div>
         </div>
+      ) : (
+        <>
+          {/* Platform Groups */}
+          {!searchQuery && platformGroups.length > 0 && (
+            <div style={{ marginBottom: 28 }}>
+              <h2 style={{ fontSize: 15.5, fontWeight: 600, color: '#1e293b', marginBottom: 12 }}>Theo Sàn TMĐT</h2>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 }}>
+                {platformGroups.map((grp) => (
+                  <div
+                    key={grp.code}
+                    onClick={() => navigate(`/products/${grp.slug}`)}
+                    style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: 18, cursor: 'pointer' }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                      <span style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{grp.icon} {grp.name}</span>
+                      <ChevronRight size={16} style={{ color: '#94a3b8' }} />
+                    </div>
+                    <div style={{ fontSize: 12.5, color: '#64748b' }}>
+                      {grp.stores.length} gian hàng · {grp.productCount} sản phẩm · {grp.reviewCount} đánh giá
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Products List */}
+          <div>
+            <h2 style={{ fontSize: 15.5, fontWeight: 600, color: '#1e293b', marginBottom: 12 }}>
+              {searchQuery ? `Kết quả tìm kiếm "${searchQuery}" (${products.length})` : `Danh sách Sản phẩm (${products.length})`}
+            </h2>
+            {products.length === 0 ? (
+              <div style={{ background: '#fff', padding: 36, borderRadius: 12, border: '1px solid #e2e8f0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                Không tìm thấy sản phẩm nào khớp điều kiện lọc.
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
+                {products.map((prod) => (
+                  <div
+                    key={prod.id}
+                    onClick={() => navigate(`/products/store/${prod.storeId}/${prod.id}`)}
+                    style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: 16, cursor: 'pointer' }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>
+                        {prod.platformCode || 'API'} · {prod.categoryName}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#94a3b8', fontFamily: 'monospace' }}>{prod.sku}</span>
+                    </div>
+                    <h4 style={{ fontSize: 14, fontWeight: 600, color: '#0f172a', margin: '0 0 10px' }}>{prod.name}</h4>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: '#64748b', borderTop: '1px solid #f1f5f9', paddingTop: 10 }}>
+                      <span>{prod.storeName}</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600, color: '#d97706' }}>
+                        <Star size={13} fill="#d97706" /> {prod.averageRating.toFixed(1)} ({prod.reviewCount})
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

@@ -257,6 +257,14 @@ public class InferenceController(
         }
     }
 
+    [HttpGet("/api/v1/inference/excel-template")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadExcelTemplate([FromServices] IExcelAnalysisService excelService)
+    {
+        var bytes = excelService.GenerateSampleTemplateBytes();
+        return File(bytes, "text/csv; charset=utf-8", "higen_absa_reviews_template.csv");
+    }
+
     /// <summary>
     /// Ghi nhận nhãn hiệu đính từ CSKH (Human-in-the-Loop Active Learning) để cân bằng lớp NEU/NEG cho ViSoBERT v9.
     /// </summary>

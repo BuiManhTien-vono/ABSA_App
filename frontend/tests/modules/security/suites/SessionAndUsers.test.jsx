@@ -66,6 +66,55 @@ describe('Mục 1 (FE Security trên RAM) - Nhóm 1.3: Bảo vệ đường dẫ
 
     // 3. Assert (Kiểm chứng): Chuẩn ISO/IEC 25010 (Access Control / RBAC) yêu cầu không được render trang Quản lý Tài Khoản Người Dùng của Admin
     expect(screen.queryByText('Quản lý Tài Khoản Người Dùng')).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByText('403 FORBIDDEN')).toBeTruthy();
+    });
+  });
+
+  it('[TC-FE02-01] AuthProvider gọi GET /api/v1/auth/me khi khởi động và đồng bộ role mới', async () => {
+    localStorage.setItem('absa_token', 'valid-token');
+    localStorage.setItem('absa_user', JSON.stringify({ id: 'u1', email: 'a@higen.vn', role: 'ADMIN' }));
+    const fetchMock = vi.fn((url) => {
+      if (String(url).includes('/api/v1/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'u1', email: 'a@higen.vn', role: 'CSKH_STAFF', is_active: true }),
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    });
+    globalThis.fetch = fetchMock;
+    window.history.pushState({}, '', '/login');
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/v1/auth/me'))).toBe(true);
+      expect(JSON.parse(localStorage.getItem('absa_user')).role).toBe('CSKH_STAFF');
+    });
+  });
+
+  it('[TC-FE02-01b] Thu hồi phiên và xóa token khi /auth/me trả is_active=false', async () => {
+    localStorage.setItem('absa_token', 'valid-token');
+    localStorage.setItem('absa_user', JSON.stringify({ id: 'u1', email: 'a@higen.vn', role: 'ADMIN' }));
+    globalThis.fetch = vi.fn((url) => {
+      if (String(url).includes('/api/v1/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'u1', email: 'a@higen.vn', role: 'ADMIN', is_active: false }),
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    });
+    window.history.pushState({}, '', '/overview');
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(localStorage.getItem('absa_token')).toBeNull();
+    });
   });
 
   it('[TC-FE-SEC-12] Chịu lỗi (Fault Tolerance): Không bị sập ứng dụng khi dữ liệu JSON của absa_user trong localStorage bị hỏng', () => {
