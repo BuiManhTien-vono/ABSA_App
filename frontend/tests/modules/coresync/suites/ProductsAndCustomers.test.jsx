@@ -24,8 +24,8 @@ describe('CoreSync FE — ProductsPage & CustomersPage (P1-FE-03)', () => {
     renderWithCoreSyncRouter(<ProductsPage />, { initialEntries: ['/products'] });
 
     await waitFor(() => {
-      expect(screen.getByText('Tai Nghe Bluetooth HIGEN Pods Pro')).toBeTruthy();
-      expect(screen.getByText('HG-TWS-01')).toBeTruthy();
+      expect(screen.getByText('HIGEN Official Shopee')).toBeTruthy();
+      expect(screen.getByText('Xem sản phẩm')).toBeTruthy();
     });
   });
 
