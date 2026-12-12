@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import storeService from '../services/storeService';
 import productService from '../services/productService';
+import ProductThumbnail from '../components/common/ProductThumbnail';
 
 function normalizeStore(s) {
   if (!s) return null;
@@ -32,6 +33,7 @@ function normalizeProduct(p) {
     sku: p.sku ?? '',
     name: p.name ?? '',
     categoryName: p.categoryName ?? p.category_name ?? 'Khác',
+    imageUrl: p.imageUrl ?? p.image_url ?? '',
     reviewCount: p.reviewCount ?? p.review_count ?? 0,
     averageRating: p.averageRating ?? p.average_rating ?? 0,
   };
@@ -214,6 +216,7 @@ export default function ApiStoreProductsPage() {
           <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px', marginBottom: '20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
               <div>
+                <ProductThumbnail src={selectedProduct.imageUrl} alt={selectedProduct.name} width={112} height={112} borderRadius={12} style={{ marginBottom: '12px' }} />
                 <span style={{ fontSize: '12px', color: '#4f46e5', fontWeight: 600, background: '#eef2ff', padding: '3px 10px', borderRadius: '999px' }}>
                   {selectedProduct.categoryName}
                 </span>
@@ -346,6 +349,7 @@ export default function ApiStoreProductsPage() {
                     cursor: 'pointer', transition: 'box-shadow 0.15s',
                   }}
                 >
+                  <ProductThumbnail src={p.imageUrl} alt={p.name} height={172} style={{ marginBottom: '12px' }} />
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                     <span style={{ fontSize: '11px', fontWeight: 600, color: '#4f46e5', background: '#eef2ff', padding: '3px 8px', borderRadius: '999px' }}>
                       {p.categoryName}

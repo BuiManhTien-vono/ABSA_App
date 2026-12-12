@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, MessageSquare, Star } from 'lucide-react';
 import productService from '../services/productService';
 import './PlatformProductDetailPage.css';
+import ProductThumbnail from '../components/common/ProductThumbnail';
 
 export default function PlatformProductDetailPage() {
   const { platformCode, id } = useParams();
@@ -30,6 +31,7 @@ export default function PlatformProductDetailPage() {
           sku: pRes.sku ?? '',
           storeName: pRes.storeName ?? pRes.store_name ?? '',
           categoryName: pRes.categoryName ?? pRes.category_name ?? 'Tổng hợp',
+          imageUrl: pRes.imageUrl ?? pRes.image_url ?? '',
           reviewCount: pRes.reviewCount ?? pRes.review_count ?? 0,
           averageRating: Number(pRes.averageRating ?? pRes.average_rating ?? 0),
         });
@@ -84,6 +86,7 @@ export default function PlatformProductDetailPage() {
       <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: 22, marginBottom: 20 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div>
+            <ProductThumbnail src={product.imageUrl} alt={product.name} width={112} height={112} borderRadius={12} style={{ marginBottom: 12 }} />
             <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>
               {product.categoryName} · SKU: {product.sku}
             </span>
