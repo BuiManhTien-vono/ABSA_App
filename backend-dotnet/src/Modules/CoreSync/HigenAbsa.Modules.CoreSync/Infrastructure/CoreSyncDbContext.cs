@@ -72,7 +72,7 @@ public class CoreSyncDbContext : DbContext
         {
             entity.ToTable("Reviews", SchemaName);
             entity.HasKey(e => e.Id);
-            entity.HasIndex(e => e.PlatformReviewId).IsUnique();
+            entity.HasIndex(e => new { e.TenantId, e.PlatformReviewId }).IsUnique();
             entity.HasIndex(e => new { e.StoreId, e.Status, e.Rating });
             entity.HasIndex(e => e.ReviewCreatedAt);
             entity.HasIndex(e => e.TenantId);

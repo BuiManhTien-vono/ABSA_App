@@ -25,7 +25,8 @@ public class StoreService(
     CoreSyncDbContext db,
     IInMemoryEventBus eventBus,
     IInferenceLookupContract inferenceLookup,
-    ISecretProtector? secretProtector = null) : IStoreService
+    ISecretProtector? secretProtector = null,
+    IMarketplaceConnectorResolver? connectorResolver = null) : IStoreService
 {
     private readonly ISecretProtector _secretProtector = secretProtector ?? PassThroughSecretProtector.Instance;
     private readonly IInferenceLookupContract _inferenceLookup = inferenceLookup;
@@ -181,8 +182,22 @@ public class StoreService(
 
     public async Task<StoreConnectionDto?> SyncStoreAsync(Guid id)
     {
-        var store = await db.StoreConnections.FindAsync(id);
+        var store = await db.StoreConnections
+            .Include(s => s.Platform)
+            .FirstOrDefaultAsync(s => s.Id == id);
         if (store == null) return null;
+
+        if (connectorResolver != null &&
+            string.Equals(store.Status, "CONNECTED", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(store.AccessToken))
+        {
+            var connector = connectorResolver.Resolve(store.Platform?.Code);
+            if (connector != null)
+            {
+                await connector.SyncStoreAsync(store.Id);
+                return await GetStoreByIdAsync(id);
+            }
+        }
 
         store.LastSyncedAt = DateTimeOffset.UtcNow;
         store.MarkUpdated();

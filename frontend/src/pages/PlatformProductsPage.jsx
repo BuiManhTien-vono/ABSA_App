@@ -1,302 +1,162 @@
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import {
-  ArrowLeft,
-  ChevronDown,
-  Package,
-  Search,
-  Star,
-  Store,
-} from 'lucide-react';
-import {
-  SHOPEE_STORES,
-  STORE_CATEGORIES,
-  getProductsForCategory,
-} from '../data/shopeeData';
-import {
-  LAZADA_STORES,
-  LAZADA_STORE_CATEGORIES,
-  getLazadaProductsForCategory,
-} from '../data/lazadaData';
-import {
-  TIKTOK_SHOP_STORES,
-  TIKTOK_SHOP_STORE_CATEGORIES,
-  getTikTokShopProductsForCategory,
-} from '../data/tiktokShopData';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Package, Search, Star, Store, Database } from 'lucide-react';
+import storeService from '../services/storeService';
+import productService from '../services/productService';
 import './PlatformProductsPage.css';
 
-const PLATFORM_DATA = {
-  shopee: {
-    name: 'Shopee Việt Nam',
-    shortName: 'Shopee',
-    icon: '🛒',
-    stores: SHOPEE_STORES,
-    categories: STORE_CATEGORIES,
-    getProducts: (storeId, categoryId) => (
-      getProductsForCategory(storeId, categoryId, { includeComments: false })
-    ),
-  },
-  lazada: {
-    name: 'Lazada Việt Nam',
-    shortName: 'Lazada',
-    icon: '🏪',
-    stores: LAZADA_STORES,
-    categories: LAZADA_STORE_CATEGORIES,
-    getProducts: getLazadaProductsForCategory,
-  },
-  'tiktok-shop': {
-    name: 'TikTok Shop Việt Nam',
-    shortName: 'TikTok Shop',
-    icon: '🎵',
-    stores: TIKTOK_SHOP_STORES,
-    categories: TIKTOK_SHOP_STORE_CATEGORIES,
-    getProducts: getTikTokShopProductsForCategory,
-  },
+function normalizeCode(code) {
+  return String(code || '').toUpperCase().replace(/-/g, '_');
+}
+
+const PLATFORM_LABELS = {
+  SHOPEE: { name: 'Shopee Việt Nam', icon: '🛒' },
+  LAZADA: { name: 'Lazada Việt Nam', icon: '🏪' },
+  TIKTOK_SHOP: { name: 'TikTok Shop Việt Nam', icon: '🎵' },
+  TIKI: { name: 'Tiki Việt Nam', icon: '📘' },
 };
-
-function readConnectedStoreIds(platformCode, allStores) {
-  try {
-    const connections = JSON.parse(localStorage.getItem('connectedPlatforms') || '{}');
-    const connection = connections[platformCode];
-    if (connection?.connected) {
-      const storeIds = Array.isArray(connection.stores) ? connection.stores.map(String) : [];
-      return storeIds.length
-        ? storeIds
-        : allStores.map((store) => String(store.id));
-    }
-
-    if (platformCode === 'shopee' && localStorage.getItem('shopeeActivated') === 'true') {
-      return allStores.map((store) => String(store.id));
-    }
-  } catch {
-    // Fallthrough to demo fallback
-  }
-
-  // Demo Fallback
-  return allStores.map((store) => String(store.id)).slice(0, platformCode === 'tiktok-shop' ? 2 : 3);
-}
-
-function formatPrice(value) {
-  return typeof value === 'number'
-    ? `${value.toLocaleString('vi-VN')} ₫`
-    : 'Chưa cập nhật';
-}
 
 export default function PlatformProductsPage() {
   const { platformCode: routePlatformCode } = useParams();
-  const platformCode = routePlatformCode?.toLowerCase();
-  const platform = PLATFORM_DATA[platformCode];
-  const connectedStoreIds = useMemo(
-    () => readConnectedStoreIds(platformCode, platform?.stores || []),
-    [platform, platformCode],
-  );
-  const [expandedStoreIds, setExpandedStoreIds] = useState(
-    () => new Set(connectedStoreIds.slice(0, 1)),
-  );
-  const [expandedCategoryKeys, setExpandedCategoryKeys] = useState(() => new Set());
+  const navigate = useNavigate();
+  const targetCode = normalizeCode(routePlatformCode);
+  const meta = PLATFORM_LABELS[targetCode] || { name: routePlatformCode || 'Sàn TMĐT', icon: '🏬' };
+
+  const [stores, setStores] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [seeding, setSeeding] = useState(false);
   const [search, setSearch] = useState('');
 
-  const storeGroups = useMemo(() => {
-    if (!platform) return [];
-    const connectedIdSet = new Set(connectedStoreIds);
-    const query = search.trim().toLocaleLowerCase('vi');
+  async function loadPlatformData() {
+    try {
+      setLoading(true);
+      const [sRes, pRes] = await Promise.all([
+        storeService.getStores({ pageSize: 100 }),
+        productService.getProducts({ page: 1, pageSize: 100 }),
+      ]);
+      const allStores = (sRes?.items || []).map((s) => ({
+        id: s.id,
+        storeName: s.storeName ?? s.store_name ?? '',
+        platformCode: normalizeCode(s.platformCode ?? s.platform_code),
+      }));
+      const matchedStores = allStores.filter((s) => !targetCode || s.platformCode === targetCode);
+      const matchedStoreIds = new Set(matchedStores.map((s) => s.id));
 
-    return platform.stores
-      .filter((store) => connectedIdSet.has(String(store.id)))
-      .map((store) => {
-        const storeCategories = platform.categories[store.id] || [];
-        const categoryGroups = storeCategories.map((category) => {
-          const catProducts = platform.getProducts(store.id, category.id).map((product) => ({
-            ...product,
-            storeName: product.storeName || store.name,
-            platformCode,
-          }));
-          return { category, products: catProducts };
-        });
+      const allProducts = (pRes?.items || []).map((p) => ({
+        id: p.id,
+        storeId: p.storeId ?? p.store_id,
+        storeName: p.storeName ?? p.store_name ?? '',
+        platformCode: normalizeCode(p.platformCode ?? p.platform_code),
+        sku: p.sku ?? '',
+        name: p.name ?? '',
+        categoryName: p.categoryName ?? p.category_name ?? 'Tổng hợp',
+        reviewCount: p.reviewCount ?? p.review_count ?? 0,
+        averageRating: Number(p.averageRating ?? p.average_rating ?? 0),
+      }));
 
-        const allProducts = categoryGroups.flatMap((g) => g.products);
+      setStores(matchedStores);
+      setProducts(allProducts.filter((p) => !targetCode || p.platformCode === targetCode || matchedStoreIds.has(p.storeId)));
+    } finally {
+      setLoading(false);
+    }
+  }
 
-        if (!query) return { store, products: allProducts, categoryGroups };
+  useEffect(() => {
+    loadPlatformData();
+  }, [targetCode]);
 
-        const storeMatches = [store.name, store.code, store.category]
-          .some((value) => value?.toLocaleLowerCase('vi').includes(query));
+  async function handleSeed() {
+    setSeeding(true);
+    try {
+      await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
+      await loadPlatformData();
+    } finally {
+      setSeeding(false);
+    }
+  }
 
-        if (storeMatches) return { store, products: allProducts, categoryGroups };
-
-        const filteredGroups = categoryGroups
-          .map((g) => {
-            const catNameMatches = g.category.name?.toLocaleLowerCase('vi').includes(query);
-            if (catNameMatches) return g;
-            const matchingProducts = g.products.filter((product) => (
-              [product.name, product.sku, product.categoryName]
-                .some((value) => value?.toLocaleLowerCase('vi').includes(query))
-            ));
-            return matchingProducts.length ? { ...g, products: matchingProducts } : null;
-          })
-          .filter(Boolean);
-
-        const matchingProducts = filteredGroups.flatMap((g) => g.products);
-        return matchingProducts.length
-          ? { store, products: matchingProducts, categoryGroups: filteredGroups }
-          : null;
-      })
-      .filter(Boolean);
-  }, [connectedStoreIds, platform, platformCode, search]);
-
-  if (!platform) {
-    return (
-      <div className="platform-products-empty">
-        <Package size={38} />
-        <strong>Sàn không được hỗ trợ</strong>
-        <Link to="/products">Quay lại danh sách sàn</Link>
-      </div>
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.storeName.toLowerCase().includes(q) ||
+        p.categoryName.toLowerCase().includes(q)
     );
-  }
-
-  function toggleStore(storeId) {
-    setExpandedStoreIds((current) => {
-      const next = new Set(current);
-      if (next.has(storeId)) next.delete(storeId);
-      else next.add(storeId);
-      return next;
-    });
-  }
-
-  function toggleCategory(key) {
-    setExpandedCategoryKeys((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
+  }, [products, search]);
 
   return (
-    <div className={`platform-products-page platform-products-page--${platformCode}`}>
-      <Link className="platform-products-back" to="/products">
-        <ArrowLeft size={15} /> Quay lại danh sách sàn
-      </Link>
+    <div style={{ padding: 24, maxWidth: 1200, margin: '0 auto' }}>
+      <div style={{ marginBottom: 16 }}>
+        <Link to="/products" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#4f46e5', textDecoration: 'none', fontSize: 13, fontWeight: 600 }}>
+          <ArrowLeft size={15} /> Quay lại Quản lý Sản phẩm
+        </Link>
+      </div>
 
-      <header className="platform-products-header">
-        <div className="platform-products-title">
-          <span>{platform.icon}</span>
-          <div>
-            <h1>Sản phẩm {platform.name}</h1>
-            <p>Mỗi sản phẩm được đặt trong cửa hàng đã liên kết tương ứng.</p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 20 }}>
+        <div>
+          <h1 style={{ fontSize: 21, fontWeight: 700, margin: 0, color: '#0f172a' }}>
+            {meta.icon} Sản phẩm trên {meta.name}
+          </h1>
+          <p style={{ fontSize: 13, color: '#64748b', margin: '4px 0 0' }}>
+            {stores.length} gian hàng · {products.length} sản phẩm đồng bộ từ SQL Server
+          </p>
+        </div>
+
+        <div style={{ position: 'relative', minWidth: 260 }}>
+          <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+          <input
+            type="text"
+            placeholder="Tìm sản phẩm, SKU, gian hàng..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ width: '100%', padding: '8px 12px 8px 32px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+          />
+        </div>
+      </div>
+
+      {loading ? (
+        <div style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>Đang tải sản phẩm...</div>
+      ) : filteredProducts.length === 0 ? (
+        <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: '44px 24px', textAlign: 'center' }}>
+          <Package size={38} style={{ color: '#94a3b8', marginBottom: 10 }} />
+          <h3 style={{ margin: '0 0 8px', fontSize: 16, color: '#0f172a' }}>Chưa có sản phẩm nào trên sàn này</h3>
+          <p style={{ margin: '0 auto 18px', maxWidth: 420, fontSize: 13, color: '#64748b' }}>
+            Hãy kết nối gian hàng thuộc {meta.name} hoặc khởi tạo bộ dữ liệu mẫu để đồng bộ sản phẩm thật.
+          </p>
+          <div style={{ display: 'inline-flex', gap: 10 }}>
+            <button type="button" onClick={handleSeed} disabled={seeding} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
+              <Database size={14} /> {seeding ? 'Đang tạo...' : 'Khởi tạo dữ liệu mẫu'}
+            </button>
+            <Link to="/connect" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: '#4f46e5', color: '#fff', textDecoration: 'none', fontWeight: 600, fontSize: 13 }}>
+              <Store size={14} /> Kết nối Gian hàng
+            </Link>
           </div>
         </div>
-        <label className="platform-products-search">
-          <Search size={15} />
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Tìm cửa hàng, sản phẩm hoặc SKU..."
-          />
-        </label>
-      </header>
-
-      {connectedStoreIds.length === 0 ? (
-        <div className="platform-products-empty">
-          <Store size={38} />
-          <strong>Chưa kết nối cửa hàng {platform.shortName}</strong>
-          <span>Hãy chọn sàn và cửa hàng trong trang kết nối trước.</span>
-          <Link to="/connect">Đi đến trang kết nối</Link>
-        </div>
-      ) : storeGroups.length === 0 ? (
-        <div className="platform-products-empty">
-          <Search size={34} />
-          <strong>Không tìm thấy dữ liệu phù hợp</strong>
-          <span>Hãy thử một tên cửa hàng, sản phẩm hoặc SKU khác.</span>
-        </div>
       ) : (
-        <div className="platform-store-list">
-          {storeGroups.map(({ store, products, categoryGroups }) => {
-            const storeId = String(store.id);
-            const isExpanded = expandedStoreIds.has(storeId) || Boolean(search.trim());
-            const totalReviewCount = products.reduce((s, p) => s + (p.reviewCount || 0), 0);
-            return (
-              <section className={`platform-store ${isExpanded ? 'is-expanded' : ''}`} key={store.id}>
-                <button
-                  className="platform-store__toggle"
-                  type="button"
-                  onClick={() => toggleStore(storeId)}
-                  aria-expanded={isExpanded}
-                >
-                  <span className="platform-store__avatar">{store.avatar || platform.icon}</span>
-                  <span className="platform-store__identity">
-                    <strong>{store.name}</strong>
-                    <small>{store.code} · {store.category}</small>
-                  </span>
-                  <span className="platform-store__metric">
-                    <strong>{products.length}</strong>
-                    <small>sản phẩm</small>
-                  </span>
-                  <span className="platform-store__metric">
-                    <strong>{totalReviewCount.toLocaleString('vi-VN')}</strong>
-                    <small>đánh giá</small>
-                  </span>
-                  <ChevronDown size={18} />
-                </button>
-
-                {isExpanded && (
-                  <div className="platform-store__categories">
-                    {categoryGroups.length === 0 ? (
-                      <div className="platform-store__empty">Cửa hàng chưa có sản phẩm phù hợp.</div>
-                    ) : categoryGroups.map(({ category, products: catProducts }) => {
-                      const catKey = `${storeId}::${category.id}`;
-                      const isCatExpanded = expandedCategoryKeys.has(catKey) || Boolean(search.trim());
-                      const catReviewCount = catProducts.reduce((s, p) => s + (p.reviewCount || 0), 0);
-                      return (
-                        <div className={`platform-category-group ${isCatExpanded ? 'is-expanded' : ''}`} key={category.id}>
-                          <button
-                            className="platform-category-group__toggle"
-                            type="button"
-                            onClick={() => toggleCategory(catKey)}
-                            aria-expanded={isCatExpanded}
-                          >
-                            <span className="platform-category-group__name">
-                              {category.name}
-                            </span>
-                            <span className="platform-category-group__stats">
-                              <span>{catProducts.length} sản phẩm</span>
-                              <span>·</span>
-                              <span>{catReviewCount.toLocaleString('vi-VN')} đánh giá</span>
-                            </span>
-                            <ChevronDown size={15} />
-                          </button>
-
-                          {isCatExpanded && (
-                            <div className="platform-store__products">
-                              {catProducts.map((product) => (
-                                <article className="platform-product-card" key={product.id}>
-                                  <div className="platform-product-card__main">
-                                    <img src={product.image} alt={product.name} />
-                                    <div>
-                                      <span>{product.categoryName}</span>
-                                      <h2 title={product.name}>{product.name}</h2>
-                                      <small>SKU: {product.sku || 'N/A'}</small>
-                                    </div>
-                                  </div>
-                                  <div className="platform-product-card__summary">
-                                    <strong>{formatPrice(product.price)}</strong>
-                                    <span><Star size={13} fill="currentColor" /> {Number(product.rating || 0).toFixed(1)}</span>
-                                  </div>
-                                  <Link to={`/products/${platformCode}/${product.id}`}>
-                                    Xem sản phẩm <span aria-hidden="true">→</span>
-                                  </Link>
-                                </article>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            );
-          })}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
+          {filteredProducts.map((p) => (
+            <div
+              key={p.id}
+              onClick={() => navigate(`/products/${routePlatformCode}/${p.id}`)}
+              style={{ background: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', padding: 16, cursor: 'pointer' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 8 }}>
+                <span style={{ padding: '2px 8px', borderRadius: 999, background: '#f1f5f9', color: '#334155', fontWeight: 600 }}>{p.categoryName}</span>
+                <span style={{ color: '#94a3b8', fontFamily: 'monospace' }}>{p.sku}</span>
+              </div>
+              <h3 style={{ fontSize: 14.5, fontWeight: 600, color: '#0f172a', margin: '0 0 10px' }}>{p.name}</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#64748b', borderTop: '1px solid #f1f5f9', paddingTop: 10 }}>
+                <span>{p.storeName}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#d97706', fontWeight: 600 }}>
+                  <Star size={13} fill="#d97706" /> {p.averageRating.toFixed(1)} ({p.reviewCount})
+                </span>
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using HigenAbsa.SharedKernel.Auditing;
 using HigenAbsa.SharedKernel.Domain;
 
 namespace HigenAbsa.Modules.Security.Domain;
@@ -76,5 +77,31 @@ public class RefreshToken : BaseEntity
 
     [NotMapped]
     public bool IsActive => !IsRevoked && !IsExpired;
+}
+
+/// <summary>REQ-SYS-03: Cấu hình Alerting (Telegram/Webhook/Spike) & WeeklyDigest riêng cho từng Tenant.</summary>
+[Table("TenantSettings", Schema = "security")]
+public class TenantSetting : BaseEntity
+{
+    public int? NegativeSpikeThreshold { get; set; }
+    public int? NegativeSpikeWindowMinutes { get; set; }
+
+    [AuditSensitive]
+    public string? TelegramBotTokenEncrypted { get; set; }
+
+    [MaxLength(100)]
+    public string? TelegramChatId { get; set; }
+
+    [MaxLength(500)]
+    public string? WebhookUrl { get; set; }
+
+    public bool? WeeklyDigestEnabled { get; set; }
+
+    [MaxLength(20)]
+    public string? WeeklyDigestDayOfWeek { get; set; }
+
+    public int? WeeklyDigestHour { get; set; }
+    public int? WeeklyDigestMinute { get; set; }
+    public string? WeeklyDigestRecipientsJson { get; set; }
 }
 

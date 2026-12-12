@@ -2,16 +2,14 @@ import { useEffect, useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   MessageSquare, Search, X, Sparkles, Brain,
-  Lightbulb, AlertTriangle, ThumbsUp, ChevronLeft, ChevronRight,
-  Send, Eye, RefreshCw, Zap, Package
+  Lightbulb, AlertTriangle, ChevronLeft, ChevronRight,
+  Send, Eye, RefreshCw, Zap, Package, CheckCircle2, Wand2
 } from 'lucide-react';
 import reviewService from '../services/reviewService';
 import responseService from '../services/responseService';
 import storeService from '../services/storeService';
-import { SHOPEE_STORES, STORE_CATEGORIES, getProductsForCategory, generateMockComments } from '../data/shopeeData';
-import { LAZADA_STORES, LAZADA_STORE_CATEGORIES, getLazadaProductsForCategory, generateLazadaMockComments } from '../data/lazadaData';
-import { TIKTOK_SHOP_STORES, TIKTOK_SHOP_STORE_CATEGORIES, getTikTokShopProductsForCategory, generateTikTokShopMockComments } from '../data/tiktokShopData';
-import { DEFAULT_MOCK_TEMPLATES } from './TemplatesPage';
+import inferenceService from '../services/inferenceService';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './ReviewFeedPage.css';
 
 const SENTIMENT_MAP = {
@@ -38,191 +36,31 @@ function StarRating({ rating = 5 }) {
   );
 }
 
-function getMockReviewsForStore(storeId, limitPerProd = null, maxCategories = null, maxProdsPerCat = null) {
-  const store = LAZADA_STORES.find(s => s.id === storeId) || SHOPEE_STORES.find(s => s.id === storeId) || TIKTOK_SHOP_STORES.find(s => s.id === storeId);
-  const storeName = store ? store.name : 'Cửa hàng';
-
-  // 1. If Lazada store: generate rich comments per product
-  if (LAZADA_STORE_CATEGORIES[storeId]) {
-    const allCats = LAZADA_STORE_CATEGORIES[storeId] || [];
-    const categories = maxCategories ? allCats.slice(0, maxCategories) : allCats;
-    const reviews = [];
-    categories.forEach(cat => {
-      const allProds = getLazadaProductsForCategory(storeId, cat.id) || [];
-      const prods = maxProdsPerCat ? allProds.slice(0, maxProdsPerCat) : allProds;
-      prods.forEach(prod => {
-        const count = limitPerProd ?? Math.min(prod.reviewCount || 10, 30);
-        const comments = generateLazadaMockComments(prod, count);
-        comments.forEach(c => {
-          reviews.push({
-            id: c.id,
-            platformReviewId: c.id,
-            rating: c.rating,
-            commentText: c.content,
-            status: c.rating <= 2 ? 'PENDING' : 'REPLIED',
-            reviewCreatedAt: c.createdAt,
-            overallSentiment: c.sentiment,
-            sentimentScore: c.rating >= 4 ? 0.95 : c.rating === 3 ? 0.85 : 0.92,
-            customerName: c.user,
-            storeName,
-            productName: prod.name,
-            aiAnalysis: {
-              customerInsight: c.sentiment === 'POS' ? 'Khách hàng rất hài lòng về chất lượng sản phẩm và thái độ phục vụ của shop.' : c.sentiment === 'NEU' ? 'Khách hàng nhận xét sản phẩm ở mức ổn, đóng gói bình thường.' : 'Khách hàng không hài lòng về lỗi đóng gói và hỗ trợ xử lý chậm.',
-              rootCause: c.sentiment === 'POS' ? 'Sản phẩm chính hãng, mô tả chuẩn xác.' : 'Đơn vị vận chuyển làm móp hộp, thiếu bọc chống sốc.',
-              businessRecommendation: c.sentiment === 'POS' ? 'Duy trì chất lượng dịch vụ và gửi tặng mã giảm giá.' : 'Liên hệ hỗ trợ đổi trả ngay và kiểm tra quy trình đóng gói.',
-              suggestedSellerResponse: `Dạ Lazada Mall ${storeName} xin chào bạn ${c.user}! Cảm ơn bạn đã tin tưởng ủng hộ shop. Shop đã ghi nhận phản hồi và sẽ hỗ trợ bạn ngay ạ!`
-            },
-            aspects: (c.absaTags || []).map((t, idx) => ({
-              id: idx,
-              macroCategory: t.aspect || 'QUALITY',
-              microAspect: t.label || t.aspect,
-              sentiment: t.sentiment,
-              sentimentScore: 0.9
-            }))
-          });
-        });
-      });
-    });
-    return reviews;
-  }
-
-  // 2. If TikTok Shop store: generate rich TikTok-style comments per product
-  if (TIKTOK_SHOP_STORE_CATEGORIES[storeId]) {
-    const allCats = TIKTOK_SHOP_STORE_CATEGORIES[storeId] || [];
-    const categories = maxCategories ? allCats.slice(0, maxCategories) : allCats;
-    const reviews = [];
-    categories.forEach(cat => {
-      const allProds = getTikTokShopProductsForCategory(storeId, cat.id) || [];
-      const prods = maxProdsPerCat ? allProds.slice(0, maxProdsPerCat) : allProds;
-      prods.forEach(prod => {
-        const count = limitPerProd ?? Math.min(prod.reviewCount || 10, 30);
-        const comments = generateTikTokShopMockComments(prod, count);
-        comments.forEach(c => {
-          reviews.push({
-            id: c.id,
-            platformReviewId: c.id,
-            rating: c.rating,
-            commentText: c.content,
-            status: c.rating <= 2 ? 'PENDING' : 'REPLIED',
-            reviewCreatedAt: c.createdAt,
-            overallSentiment: c.sentiment,
-            sentimentScore: c.rating >= 4 ? 0.95 : c.rating === 3 ? 0.85 : 0.92,
-            customerName: c.user,
-            storeName,
-            productName: prod.name,
-            aiAnalysis: {
-              customerInsight: c.sentiment === 'POS' ? 'Khách hàng rất hào hứng sau khi xem livestream và hài lòng về sản phẩm.' : c.sentiment === 'NEU' ? 'Khách hàng đánh giá sản phẩm ở mức tạm chấp nhận được so với giá.' : 'Khách hàng bức xúc về lỗi giao hàng/nhầm phân loại trên TikTok Live.',
-              rootCause: c.sentiment === 'POS' ? 'Sản phẩm đúng chất lượng quảng cáo trên video TikTok.' : 'Sự cố shipper dằn xóc hoặc thiếu hụt quà tặng cam kết.',
-              businessRecommendation: c.sentiment === 'POS' ? 'Duy trì livestream tư vấn và tặng voucher cảm ơn.' : 'Chủ động đổi mới 1-1 và kiểm tra lại khâu nhặt đơn.',
-              suggestedSellerResponse: `Dạ shop TikTok chào bạn ${c.user}! Cảm ơn bạn đã săn deal và ủng hộ shop trên Live. Shop đã chuyển thông tin cho nhân viên CSKH hỗ trợ bạn ngay ạ!`
-            },
-            aspects: (c.absaTags || []).map((t, idx) => ({
-              id: idx,
-              macroCategory: t.aspect || 'QUALITY',
-              microAspect: t.label || t.aspect,
-              sentiment: t.sentiment,
-              sentimentScore: 0.9
-            }))
-          });
-        });
-      });
-    });
-    return reviews;
-  }
-
-  // 3. If Shopee store: generate rich Shopee-style comments per product
-  if (STORE_CATEGORIES[storeId]) {
-    const allCats = STORE_CATEGORIES[storeId] || [];
-    const categories = maxCategories ? allCats.slice(0, maxCategories) : allCats;
-    const reviews = [];
-    categories.forEach(cat => {
-      const allProds = getProductsForCategory(storeId, cat.id, { includeComments: false }) || [];
-      const prods = maxProdsPerCat ? allProds.slice(0, maxProdsPerCat) : allProds;
-      prods.forEach(prod => {
-        const count = limitPerProd ?? Math.min(prod.reviewCount || 10, 30);
-        const comments = generateMockComments(prod, count);
-        comments.forEach(c => {
-          reviews.push({
-            id: c.id,
-            platformReviewId: c.id,
-            rating: c.starRating,
-            commentText: c.content,
-            status: c.starRating <= 2 ? 'PENDING' : 'REPLIED',
-            reviewCreatedAt: c.date,
-            overallSentiment: c.sentiment,
-            sentimentScore: c.starRating >= 4 ? 0.95 : c.starRating === 3 ? 0.85 : 0.92,
-            customerName: c.userName,
-            storeName,
-            productName: prod.name,
-            aiAnalysis: {
-              customerInsight: c.sentiment === 'POS' ? 'Khách hàng rất hài lòng về chất lượng sản phẩm và thái độ tư vấn.' : c.sentiment === 'NEU' ? 'Khách hàng đánh giá sản phẩm ở mức chấp nhận được so với giá.' : 'Khách hàng không hài lòng về lỗi đóng gói hoặc vận chuyển chậm.',
-              rootCause: c.sentiment === 'POS' ? 'Sản phẩm chuẩn mô tả, chất liệu tốt.' : 'Sự cố vận chuyển dằn xóc hoặc quy trình đóng gói.',
-              businessRecommendation: c.sentiment === 'POS' ? 'Duy trì chất lượng sản phẩm và tri ân khách hàng thân thiết.' : 'Liên hệ đổi trả 1-1 và bổ sung bọc xốp chống sốc.',
-              suggestedSellerResponse: `Dạ Shopee Mall ${storeName} xin chào bạn ${c.userName}! Cảm ơn bạn đã tin tưởng mua sắm. Shop đã ghi nhận ý kiến và sẽ hỗ trợ ngay ạ!`
-            },
-            aspects: (c.aspects || []).map((t, idx) => ({
-              id: idx,
-              macroCategory: t.aspect || 'QUALITY',
-              microAspect: t.label || t.aspect,
-              sentiment: t.sentiment,
-              sentimentScore: 0.9
-            }))
-          });
-        });
-      });
-    });
-    return reviews;
-  }
-
-  // 4. Fallback generator: creates domain-accurate comments for any custom or non-standard mock store
-  const fallbackProduct = { id: `prod-${storeId}`, name: storeName, categoryName: store ? store.category : 'Tổng hợp' };
-  const mockComments = generateMockComments(fallbackProduct, 10);
-  return mockComments.map((c, i) => ({
-    id: `mock-rev-${storeId}-${i + 1}`,
-    platformReviewId: `REV_${storeId}_${i + 1}`,
-    rating: c.starRating,
-    commentText: c.content,
-    status: c.starRating <= 2 ? 'PENDING' : 'REPLIED',
-    reviewCreatedAt: new Date(Date.now() - (i * 7200000)).toISOString(),
-    overallSentiment: c.sentiment,
-    sentimentScore: c.starRating >= 4 ? 0.95 : c.starRating === 3 ? 0.85 : 0.92,
-    customerName: c.userName,
-    storeName,
-    productName: storeName,
-    aiAnalysis: {
-      customerInsight: c.sentiment === 'POS' ? 'Khách hàng rất khen ngợi chất lượng sản phẩm và thái độ phục vụ của shop.' : c.sentiment === 'NEU' ? 'Khách hàng nhận xét sản phẩm chấp nhận được so với tầm giá.' : 'Khách hàng bức xúc về lỗi đóng gói hoặc chất lượng không đúng mô tả.',
-      rootCause: c.sentiment === 'POS' ? 'Chất lượng sản phẩm đúng cam kết, mô tả chuẩn xác.' : 'Lỗi vận chuyển dằn xóc hoặc sai sót khâu đóng gói.',
-      businessRecommendation: c.sentiment === 'POS' ? 'Duy trì phong độ và tặng mã ưu đãi cho khách quay lại.' : 'Chủ động liên hệ đổi mới ngay và tặng quà đền bù.',
-      suggestedSellerResponse: `Dạ ${storeName} xin chào bạn ${c.userName}! Cảm ơn bạn đã tin tưởng ủng hộ shop. Shop đã ghi nhận ý kiến và hỗ trợ ngay ạ!`
-    },
-    aspects: (c.aspects || []).map((t, idx) => ({
-      id: idx,
-      macroCategory: t.aspect || 'QUALITY',
-      microAspect: t.label || t.aspect,
-      sentiment: t.sentiment,
-      sentimentScore: 0.9
-    }))
-  }));
-}
-
 export default function ReviewFeedPage() {
-  const [allReviews, setAllReviews] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useAppQueryClient();
+  const [mutationError, setMutationError] = useState('');
   const [seeding, setSeeding] = useState(false);
   const [selectedReview, setSelectedReview] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [responseText, setResponseText] = useState('');
   const [sendingResponse, setSendingResponse] = useState(false);
-  const [responseTemplates, setResponseTemplates] = useState([]);
+  const [generatingAiReply, setGeneratingAiReply] = useState(false);
+  const [showFeedbackForm, setShowFeedbackForm] = useState(false);
+  const [correctedOverall, setCorrectedOverall] = useState('NEU');
+  const [feedbackNotes, setFeedbackNotes] = useState('');
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [approvingId, setApprovingId] = useState(null);
+  const [responseHistory, setResponseHistory] = useState([]);
 
   // Stores list for multi-shop filtering
   const [searchParams] = useSearchParams();
-  const [storesList, setStoresList] = useState([]);
   const [storeId, setStoreId] = useState(() => searchParams.get('storeId') || '');
 
   // Filters
   const [rating, setRating] = useState('');
   const [sentiment, setSentiment] = useState(() => searchParams.get('sentiment') || '');
+  const [includeMixed, setIncludeMixed] = useState(() => searchParams.get('includeMixed') === 'true');
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState(() => searchParams.get('keyword') || searchParams.get('search') || '');
   const [page, setPage] = useState(1);
@@ -231,227 +69,175 @@ export default function ReviewFeedPage() {
     const kw = searchParams.get('keyword') ?? searchParams.get('search');
     const sent = searchParams.get('sentiment');
     const sid = searchParams.get('storeId');
+    const incMixed = searchParams.get('includeMixed');
     if (kw !== null) setSearch(kw);
     if (sent !== null) setSentiment(sent);
     if (sid !== null) setStoreId(sid);
+    if (incMixed !== null) setIncludeMixed(incMixed === 'true');
   }, [searchParams]);
 
   // Product filter state
   const [selectedProductName, setSelectedProductName] = useState('');
 
-  useEffect(() => {
-    loadStores();
-    loadTemplates();
-  }, []);
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 100 }),
+  });
 
-  async function loadTemplates() {
-    try {
-      const res = await responseService.getTemplates({ pageSize: 50 }).catch(() => null);
-      setResponseTemplates(res?.items?.length > 0 ? res.items : DEFAULT_MOCK_TEMPLATES);
-    } catch (err) {
-      setResponseTemplates(DEFAULT_MOCK_TEMPLATES);
-    }
-  }
+  const templatesQuery = useAppQuery({
+    queryKey: ['templates'],
+    queryFn: () => responseService.getTemplates({ pageSize: 50 }).catch(() => ({ items: [] })),
+  });
 
-  useEffect(() => {
-    loadReviews();
-  }, [storeId, rating, sentiment, status, search, storesList]);
+  const reviewsQuery = useAppQuery({
+    queryKey: ['reviews', { storeId, rating, sentiment, includeMixed, status, search }],
+    queryFn: async () => {
+      const baseParams = {
+        pageSize: 100,
+        storeId: storeId || undefined,
+        rating: rating ? parseInt(rating, 10) : undefined,
+        sentiment: sentiment || undefined,
+        includeMixed: sentiment === 'NEG' && includeMixed ? 'true' : undefined,
+        status: status || undefined,
+        search: search || undefined,
+      };
+      const firstRes = await reviewService.getReviews({ ...baseParams, page: 1 });
+      const rawItems = [...(firstRes?.items || [])];
 
-  async function loadStores() {
-    try {
-      const res = await storeService.getStores({ pageSize: 100 });
-      const dbStores = res?.items || [];
-      const connectedList = [];
-
-      // 1. All stores from DB are connected stores
-      dbStores.forEach(s => {
-        connectedList.push({
-          id: s.id,
-          storeName: s.storeName ?? s.store_name ?? 'Cửa hàng API',
-          platformName: s.platformName ?? s.platform_name ?? 'API',
-          isMock: false,
+      const totalCount = firstRes?.totalCount ?? firstRes?.total_count ?? rawItems.length;
+      const totalPages = Math.min(30, Math.ceil(totalCount / 100));
+      if (totalPages > 1) {
+        const extraRequests = [];
+        for (let p = 2; p <= totalPages; p++) {
+          extraRequests.push(reviewService.getReviews({ ...baseParams, page: p }));
+        }
+        const extraResponses = await Promise.all(extraRequests);
+        extraResponses.forEach((r) => {
+          if (r?.items?.length) rawItems.push(...r.items);
         });
-      });
-
-      // 2. Read connected platforms from localStorage
-      try {
-        const connections = JSON.parse(localStorage.getItem('connectedPlatforms') || '{}');
-
-        if (connections.shopee?.connected || localStorage.getItem('shopeeActivated') === 'true') {
-          const selectedIds = Array.isArray(connections.shopee?.stores) ? connections.shopee.stores.map(String) : [];
-          SHOPEE_STORES.forEach(s => {
-            if (selectedIds.length === 0 || selectedIds.includes(String(s.id))) {
-              if (!connectedList.some(c => c.id === s.id || c.storeName === s.name)) {
-                connectedList.push({ id: s.id, storeName: s.name, platformName: 'Shopee', isMock: true });
-              }
-            }
-          });
-        }
-
-        if (connections.lazada?.connected) {
-          const selectedIds = Array.isArray(connections.lazada?.stores) ? connections.lazada.stores.map(String) : [];
-          LAZADA_STORES.forEach(s => {
-            if (selectedIds.length === 0 || selectedIds.includes(String(s.id))) {
-              if (!connectedList.some(c => c.id === s.id || c.storeName === s.name)) {
-                connectedList.push({ id: s.id, storeName: s.name, platformName: 'Lazada', isMock: true });
-              }
-            }
-          });
-        }
-
-        if (connections['tiktok-shop']?.connected) {
-          const selectedIds = Array.isArray(connections['tiktok-shop']?.stores) ? connections['tiktok-shop'].stores.map(String) : [];
-          TIKTOK_SHOP_STORES.forEach(s => {
-            if (selectedIds.length === 0 || selectedIds.includes(String(s.id))) {
-              if (!connectedList.some(c => c.id === s.id || c.storeName === s.name)) {
-                connectedList.push({ id: s.id, storeName: s.name, platformName: 'TikTok Shop', isMock: true });
-              }
-            }
-          });
-        }
-      } catch (e) {
-        console.error(e);
       }
+      return rawItems.map(normalizeReviewDto);
+    },
+  });
 
-      // Fallback if none connected explicitly (for demo)
-      if (connectedList.length === 0) {
-        SHOPEE_STORES.slice(0, 3).forEach(s => connectedList.push({ id: s.id, storeName: s.name, platformName: 'Shopee', isMock: true }));
-        LAZADA_STORES.slice(0, 3).forEach(s => connectedList.push({ id: s.id, storeName: s.name, platformName: 'Lazada', isMock: true }));
-        TIKTOK_SHOP_STORES.slice(0, 2).forEach(s => connectedList.push({ id: s.id, storeName: s.name, platformName: 'TikTok Shop', isMock: true }));
-      }
+  const storesList = useMemo(
+    () => (storesQuery.data?.items || []).map((s) => ({
+      id: s.id,
+      storeName: s.storeName ?? s.store_name ?? 'Cửa hàng API',
+      platformName: s.platformName ?? s.platform_name ?? 'API',
+    })),
+    [storesQuery.data]
+  );
 
-      setStoresList(connectedList);
-    } catch (err) {
-      console.error('Lỗi khi tải danh sách cửa hàng:', err);
-    }
-  }
+  const responseTemplates = useMemo(() => {
+    const raw = Array.isArray(templatesQuery.data?.items) ? templatesQuery.data.items : [];
+    return raw.map((t) => ({
+      ...t,
+      targetRating: t.targetRating ?? t.target_rating ?? null,
+      targetSentiment: t.targetSentiment ?? t.target_sentiment ?? null,
+      contentTemplate: t.contentTemplate ?? t.content_template ?? '',
+    }));
+  }, [templatesQuery.data]);
+
+  const allReviews = useMemo(() => reviewsQuery.data ?? [], [reviewsQuery.data]);
+  const loading = reviewsQuery.isLoading;
+  const loadError = mutationError || (reviewsQuery.error ? (reviewsQuery.error?.message || 'Không thể tải danh sách đánh giá từ máy chủ.') : '');
 
   async function loadReviews() {
-    setLoading(true);
-
-    // Yield control to the browser so the skeleton UI paints instantly before processing
-    setTimeout(async () => {
-      try {
-        // If a mock store is selected from dropdown
-        if (storeId && (storeId.startsWith('lzd-') || storeId.startsWith('shopee-') || storeId.startsWith('spe-') || storeId.startsWith('tts-') || storeId.startsWith('mock-'))) {
-          let mockList = getMockReviewsForStore(storeId);
-
-          if (rating) mockList = mockList.filter(r => String(r.rating) === String(rating));
-          if (sentiment) mockList = mockList.filter(r => r.overallSentiment === sentiment);
-          if (status) mockList = mockList.filter(r => r.status === status);
-          if (search) {
-            const q = search.toLowerCase();
-            mockList = mockList.filter(r =>
-              (r.commentText && r.commentText.toLowerCase().includes(q)) ||
-              (r.customerName && r.customerName.toLowerCase().includes(q)) ||
-              (r.productName && r.productName.toLowerCase().includes(q))
-            );
-          }
-
-          setAllReviews(mockList);
-          return;
-        }
-
-        // Fetch DB reviews
-        let items = [];
-        try {
-          const baseParams = {
-            pageSize: 100,
-            storeId: storeId || undefined,
-            rating: rating ? parseInt(rating, 10) : undefined,
-            sentiment,
-            status,
-            search,
-          };
-          const firstRes = await reviewService.getReviews({ ...baseParams, page: 1 });
-          const rawItems = [...(firstRes?.items || [])];
-
-          const totalCount = firstRes?.totalCount ?? firstRes?.total_count ?? rawItems.length;
-          const totalPages = Math.min(30, Math.ceil(totalCount / 100));
-          if (totalPages > 1) {
-            const extraRequests = [];
-            for (let p = 2; p <= totalPages; p++) {
-              extraRequests.push(reviewService.getReviews({ ...baseParams, page: p }));
-            }
-            const extraResponses = await Promise.all(extraRequests);
-            extraResponses.forEach((r) => {
-              if (r?.items?.length) rawItems.push(...r.items);
-            });
-          }
-
-          items = rawItems.map((r) => ({
-            ...r,
-            platformReviewId: r.platformReviewId ?? r.platform_review_id,
-            commentText: r.commentText ?? r.comment_text ?? '',
-            reviewCreatedAt: r.reviewCreatedAt ?? r.review_created_at,
-            overallSentiment: r.overallSentiment ?? r.overall_sentiment ?? null,
-            sentimentScore: r.sentimentScore ?? r.sentiment_score ?? null,
-            customerName: r.customerName ?? r.customer_name ?? 'Khách hàng',
-            storeName: r.storeName ?? r.store_name ?? 'Gian hàng',
-            productName: r.productName ?? r.product_name ?? '',
-          }));
-        } catch (e) {
-          console.error('Error fetching reviews from DB:', e);
-        }
-
-        // If All Stores is selected, combine DB reviews and mock reviews strictly for connected stores
-        if (!storeId) {
-          let aggregated = [];
-          const connectedMockStores = storesList.filter(s => s.isMock);
-          connectedMockStores.forEach(s => {
-            aggregated = aggregated.concat(getMockReviewsForStore(s.id));
-          });
-
-          if (rating) aggregated = aggregated.filter(r => String(r.rating) === String(rating));
-          if (sentiment) aggregated = aggregated.filter(r => r.overallSentiment === sentiment);
-          if (status) aggregated = aggregated.filter(r => r.status === status);
-          if (search) {
-            const q = search.toLowerCase();
-            aggregated = aggregated.filter(r =>
-              (r.commentText && r.commentText.toLowerCase().includes(q)) ||
-              (r.customerName && r.customerName.toLowerCase().includes(q)) ||
-              (r.productName && r.productName.toLowerCase().includes(q))
-            );
-          }
-
-          items = [...items, ...aggregated];
-        }
-
-        setAllReviews(items);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }, 20);
+    setMutationError('');
+    await queryClient.invalidateQueries({ queryKey: ['reviews'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
   }
 
   async function handleSeedMockData() {
     try {
       setSeeding(true);
-      await storeService.createMockLazadaStore();
-      await loadStores();
-      await loadReviews();
+      setMutationError('');
+      await storeService.seedSampleCatalog({ productCount: 5, reviewsPerProduct: 20, publishEvents: true });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['stores'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviews'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
     } catch (err) {
-      alert('Không thể tạo dữ liệu mẫu: ' + err.message);
+      setMutationError('Không thể khởi tạo dữ liệu mẫu: ' + (err?.message || 'Lỗi máy chủ'));
     } finally {
       setSeeding(false);
     }
   }
 
+  function normalizeReviewDto(r) {
+    if (!r) return null;
+    const rawAi = r.aiAnalysis ?? r.ai_analysis ?? null;
+    const normalizedAi = rawAi ? {
+      overallSentiment: rawAi.overallSentiment ?? rawAi.overall_sentiment ?? r.overallSentiment ?? r.overall_sentiment,
+      customerInsight: rawAi.customerInsight ?? rawAi.customer_insight ?? '',
+      rootCause: rawAi.rootCause ?? rawAi.root_cause ?? '',
+      businessRecommendation: rawAi.businessRecommendation ?? rawAi.business_recommendation ?? '',
+      suggestedSellerResponse: rawAi.suggestedSellerResponse ?? rawAi.suggested_seller_response ?? '',
+    } : null;
+
+    const normalizedAspects = Array.isArray(r.aspects)
+      ? r.aspects.map((a) => ({
+        ...a,
+        macroCategory: a.macroCategory ?? a.macro_category ?? '',
+        microAspect: a.microAspect ?? a.micro_aspect ?? '',
+        sentiment: a.sentiment ?? 'NEU',
+        sentimentScore: a.sentimentScore ?? a.sentiment_score ?? null,
+      }))
+      : [];
+
+    return {
+      ...r,
+      platformReviewId: r.platformReviewId ?? r.platform_review_id,
+      commentText: r.commentText ?? r.comment_text ?? '',
+      reviewCreatedAt: r.reviewCreatedAt ?? r.review_created_at,
+      overallSentiment: r.overallSentiment ?? r.overall_sentiment ?? null,
+      sentimentScore: r.sentimentScore ?? r.sentiment_score ?? null,
+      customerName: r.customerName ?? r.customer_name ?? 'Khách hàng',
+      storeName: r.storeName ?? r.store_name ?? 'Gian hàng',
+      productName: r.productName ?? r.product_name ?? '',
+      aiAnalysis: normalizedAi,
+      aspects: normalizedAspects,
+    };
+  }
+
+  function normalizeResponseHistory(list) {
+    return (Array.isArray(list) ? list : []).map((h) => ({
+      ...h,
+      responseText: h.responseText ?? h.response_text ?? '',
+      responseType: h.responseType ?? h.response_type ?? 'MANUAL',
+      status: h.status ?? 'SENT',
+      approvedByName: h.respondedByName ?? h.responded_by_name ?? h.approvedByName ?? h.approved_by_name ?? null,
+      scheduledSendAt: h.scheduledSendAt ?? h.scheduled_send_at ?? null,
+      sentAt: h.respondedAt ?? h.responded_at ?? h.sentAt ?? h.sent_at ?? null,
+      createdAt: h.respondedAt ?? h.responded_at ?? h.createdAt ?? h.created_at ?? null,
+    }));
+  }
+
   async function handleOpenDetail(rItem) {
     const id = typeof rItem === 'object' ? rItem.id : rItem;
     const target = typeof rItem === 'object' ? rItem : allReviews.find(r => r.id === id);
+    const isMockId = typeof id === 'string' && /^(mock-|lzd-|shopee-|spe-|tts-)/.test(id);
 
     try {
       setDetailLoading(true);
-      const detail = await reviewService.getReviewById(id).catch(() => null);
-      const finalDetail = detail || target;
+      const [detail, history] = await Promise.all([
+        isMockId ? Promise.resolve(null) : reviewService.getReviewById(id).catch(() => null),
+        isMockId ? Promise.resolve([]) : responseService.getResponseHistory(id).catch(() => []),
+      ]);
+
+      const finalDetail = normalizeReviewDto(detail || target);
       setSelectedReview(finalDetail);
+      setShowFeedbackForm(false);
+      setFeedbackMessage('');
+      setFeedbackNotes('');
+      setCorrectedOverall(finalDetail?.aiAnalysis?.overallSentiment || finalDetail?.overallSentiment || 'NEU');
+      setResponseHistory(normalizeResponseHistory(history));
 
       let autoResponse = finalDetail?.aiAnalysis?.suggestedSellerResponse || '';
 
-      if (responseTemplates.length > 0) {
+      if (responseTemplates.length > 0 && finalDetail) {
         let matchedTpl = responseTemplates.find(t =>
           (t.targetRating == null || t.targetRating === finalDetail.rating) &&
           (t.targetSentiment == null || t.targetSentiment === finalDetail.overallSentiment)
@@ -469,13 +255,30 @@ export default function ReviewFeedPage() {
       }
 
       setResponseText(autoResponse);
-    } catch (err) {
+    } catch {
       if (target) {
-        setSelectedReview(target);
-        setResponseText(target?.aiAnalysis?.suggestedSellerResponse || '');
+        const normalized = normalizeReviewDto(target);
+        setSelectedReview(normalized);
+        setResponseHistory([]);
+        setResponseText(normalized?.aiAnalysis?.suggestedSellerResponse || '');
       }
     } finally {
       setDetailLoading(false);
+    }
+  }
+
+  async function handleApproveDraft(responseId) {
+    if (!selectedReview) return;
+    try {
+      setApprovingId(responseId);
+      await responseService.approveResponse(responseId);
+      alert('Đã duyệt và gửi phản hồi nháp thành công!');
+      await handleOpenDetail(selectedReview);
+      loadReviews();
+    } catch (err) {
+      alert('Duyệt bản nháp thất bại: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setApprovingId(null);
     }
   }
 
@@ -493,6 +296,60 @@ export default function ReviewFeedPage() {
       alert('Gửi phản hồi thất bại: ' + err.message);
     } finally {
       setSendingResponse(false);
+    }
+  }
+
+  async function handleGenerateAiReply() {
+    if (!selectedReview) return;
+    try {
+      setGeneratingAiReply(true);
+      const res = await inferenceService.generateReply({
+        text: selectedReview.commentText,
+        rating: selectedReview.rating,
+        customer_name: getCustomerName(selectedReview),
+        product_name: selectedReview.productName || undefined,
+      });
+      const suggested = res?.insight?.suggested_seller_response
+        ?? res?.insight?.suggestedSellerResponse
+        ?? res?.suggested_seller_response
+        ?? '';
+      if (suggested) {
+        setResponseText(suggested);
+      } else {
+        alert('AI chưa tạo được gợi ý cho bình luận này.');
+      }
+    } catch (err) {
+      alert('Không thể tạo gợi ý AI: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setGeneratingAiReply(false);
+    }
+  }
+
+  async function handleSubmitLabelFeedback(e) {
+    e.preventDefault();
+    if (!selectedReview) return;
+    try {
+      setSubmittingFeedback(true);
+      setFeedbackMessage('');
+      const correctedAspects = (selectedReview.aspects || []).map((a) => ({
+        macro: a.macroCategory || 'OTHERS',
+        micro: a.microAspect,
+        sentiment: a.sentiment || 'NEU',
+      }));
+      await inferenceService.submitFeedback({
+        review_id: selectedReview.id,
+        review_text: selectedReview.commentText,
+        predicted_overall: selectedReview.aiAnalysis?.overallSentiment || selectedReview.overallSentiment || null,
+        corrected_overall: correctedOverall,
+        corrected_aspects: correctedAspects,
+        notes: feedbackNotes.trim() || null,
+      });
+      setFeedbackMessage('Đã lưu nhãn hiệu đính phục vụ Active Learning!');
+      setShowFeedbackForm(false);
+    } catch (err) {
+      alert('Lưu hiệu đính thất bại: ' + (err?.message || 'Dữ liệu không hợp lệ'));
+    } finally {
+      setSubmittingFeedback(false);
     }
   }
 
@@ -560,6 +417,15 @@ export default function ReviewFeedPage() {
           </p>
         </div>
 
+        {loadError && (
+          <div role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 14px', marginBottom: 14, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 13 }}>
+            <span>{loadError}</span>
+            <button type="button" onClick={loadReviews} style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid #fca5a5', background: '#fff', color: '#b91c1c', fontWeight: 600, cursor: 'pointer' }}>
+              Thử lại
+            </button>
+          </div>
+        )}
+
         {/* Filter Bar Level 1 */}
         <div className="review-feed__filters">
           {/* Multi-Store Dropdown */}
@@ -591,7 +457,19 @@ export default function ReviewFeedPage() {
             <option value="POS">Tích cực (POS)</option>
             <option value="NEU">Trung tính (NEU)</option>
             <option value="NEG">Tiêu cực (NEG)</option>
+            <option value="MIXED">Hỗn hợp (MIXED)</option>
           </select>
+
+          {sentiment === 'NEG' && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--surface-700)', cursor: 'pointer', padding: '0 6px' }}>
+              <input
+                type="checkbox"
+                checked={includeMixed}
+                onChange={(e) => { setIncludeMixed(e.target.checked); setPage(1); }}
+              />
+              Bao gồm MIXED
+            </label>
+          )}
 
           <select className="review-feed__filter-select" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
             <option value="">Tất cả Trạng thái</option>
@@ -861,12 +739,110 @@ export default function ReviewFeedPage() {
                 </div>
               )}
 
+              {/* Response History & Drafts */}
+              {responseHistory.length > 0 && (
+                <div className="response-section" style={{ marginBottom: 14 }}>
+                  <h4 className="response-section__title">Lịch sử phản hồi & Bản nháp ({responseHistory.length})</h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {responseHistory.map((h) => (
+                      <div
+                        key={h.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: h.status === 'DRAFT' ? '#fef3c7' : 'var(--surface-50)',
+                          border: `1px solid ${h.status === 'DRAFT' ? '#fcd34d' : 'var(--surface-200)'}`,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8 }}>
+                          <span className={`badge ${h.status === 'SENT' ? 'badge--pos' : h.status === 'DRAFT' ? 'badge--neu' : h.status === 'FAILED' ? 'badge--neg' : 'badge--muted'}`}>
+                            {h.status} · {h.responseType}
+                          </span>
+                          <span style={{ fontSize: 11, color: 'var(--surface-500)' }}>
+                            {h.createdAt ? new Date(h.createdAt).toLocaleString('vi-VN') : ''}
+                          </span>
+                        </div>
+                        <p style={{ margin: '0 0 8px', color: 'var(--surface-800)', lineHeight: 1.5 }}>{h.responseText}</p>
+                        {h.status === 'DRAFT' && (
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--sm"
+                            disabled={approvingId === h.id}
+                            onClick={() => handleApproveDraft(h.id)}
+                          >
+                            {approvingId === h.id ? 'Đang duyệt...' : 'Duyệt & Gửi phản hồi'}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Active Learning Feedback (REQ-SYS-02) */}
+              <div style={{ marginTop: 8, marginBottom: 12, padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: '#334155' }}>Active Learning (Hiệu đính AI)</span>
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={() => setShowFeedbackForm((v) => !v)}
+                  >
+                    {showFeedbackForm ? 'Thu gọn' : 'Hiệu đính nhãn AI'}
+                  </button>
+                </div>
+                {feedbackMessage && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: '#15803d', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <CheckCircle2 size={14} /> {feedbackMessage}
+                  </div>
+                )}
+                {showFeedbackForm && (
+                  <form onSubmit={handleSubmitLabelFeedback} style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <label style={{ fontSize: 12, color: '#475569' }}>Nhãn đúng:</label>
+                      <select
+                        className="input"
+                        value={correctedOverall}
+                        onChange={(e) => setCorrectedOverall(e.target.value)}
+                        style={{ flex: 1 }}
+                      >
+                        <option value="POS">Tích cực (POS)</option>
+                        <option value="NEU">Trung tính (NEU)</option>
+                        <option value="NEG">Tiêu cực (NEG)</option>
+                        <option value="MIXED">Hỗn hợp (MIXED)</option>
+                      </select>
+                    </div>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Ghi chú lý do hiệu đính (tùy chọn)..."
+                      value={feedbackNotes}
+                      onChange={(e) => setFeedbackNotes(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn--primary btn--sm" disabled={submittingFeedback}>
+                      {submittingFeedback ? 'Đang gửi...' : 'Gửi nhãn hiệu đính'}
+                    </button>
+                  </form>
+                )}
+              </div>
+
               {/* Response Form */}
               <div className="response-section">
-                <h4 className="response-section__title">
-                  <Send size={14} style={{ display: 'inline', marginRight: 6 }} />
-                  Gửi Phản hồi cho Khách hàng
-                </h4>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8 }}>
+                  <h4 className="response-section__title" style={{ margin: 0 }}>
+                    <Send size={14} style={{ display: 'inline', marginRight: 6 }} />
+                    Gửi Phản hồi cho Khách hàng
+                  </h4>
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={handleGenerateAiReply}
+                    disabled={generatingAiReply}
+                  >
+                    <Wand2 size={13} /> {generatingAiReply ? 'Đang tạo...' : 'Gợi ý trả lời AI (LLM)'}
+                  </button>
+                </div>
                 <form onSubmit={handleSendResponse}>
                   <textarea
                     className="response-section__textarea"

@@ -112,3 +112,30 @@ public class LabelFeedback : BaseEntity
     public bool ExportedForTraining { get; set; } = false;
 }
 
+/// <summary>
+/// REQ-REM-01: Theo dõi tiến trình hàng đợi xử lý file Excel dung lượng lớn bởi cụm InferenceWorker.
+/// </summary>
+[Table("ExcelBatchJobs", Schema = "inference")]
+public class ExcelBatchJob : BaseEntity
+{
+    [Required, MaxLength(255)]
+    public string FileName { get; set; } = "";
+
+    public Guid StoreId { get; set; }
+
+    [MaxLength(200)]
+    public string? StoreName { get; set; }
+
+    public int TotalRows { get; set; }
+
+    [Required, MaxLength(30)]
+    public string Status { get; set; } = "PROCESSING"; // PROCESSING, COMPLETED, FAILED
+
+    [Required]
+    public string ReviewIdsJson { get; set; } = "[]";
+
+    public string? ErrorMessage { get; set; }
+
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+

@@ -7,6 +7,7 @@ using HigenAbsa.Modules.CoreSync.Application.DTOs;
 using HigenAbsa.Modules.CoreSync.Application.Services;
 using HigenAbsa.Modules.CoreSync.Infrastructure;
 using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Jobs;
 
 namespace HigenAbsa.Modules.CoreSync;
 
@@ -54,6 +55,19 @@ public static class CoreSyncModuleExtensions
 
         services.AddScoped<IStoreLookupContract, CoreSyncStoreLookupService>();
         services.AddScoped<IReviewLookupContract, CoreSyncReviewLookupService>();
+        services.AddScoped<IReviewIngestionContract, CoreSyncReviewIngestionService>();
+
+        // REQ-SYS-04: Multi-platform connectors & push-reply contract
+        services.AddScoped<IMarketplaceConnector, LazadaMarketplaceConnector>();
+        services.AddScoped<IMarketplaceConnector, ShopeeMarketplaceConnector>();
+        services.AddScoped<IMarketplaceConnector, TikTokShopMarketplaceConnector>();
+        services.AddScoped<IMarketplaceConnector, TikiMarketplaceConnector>();
+        services.AddScoped<IMarketplaceConnectorResolver, MarketplaceConnectorResolver>();
+        services.AddScoped<IMarketplaceReplyContract, CoreSyncMarketplaceReplyService>();
+
+        // P1-BE-02: Recurring jobs
+        services.AddTransient<IBackgroundJob, ScheduledStoreSyncJob>();
+        services.AddTransient<IBackgroundJob, OAuthTokenRefreshJob>();
 
         return services;
     }

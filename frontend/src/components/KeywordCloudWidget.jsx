@@ -45,6 +45,9 @@ export default function KeywordCloudWidget({ storeId = '' }) {
     params.set('keyword', word);
     if (domSent && domSent !== 'ALL') {
       params.set('sentiment', domSent);
+      if (domSent === 'NEG') {
+        params.set('includeMixed', 'true');
+      }
     }
     if (storeId) {
       params.set('storeId', storeId);

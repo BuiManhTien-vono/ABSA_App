@@ -5,6 +5,7 @@ using System.Threading.RateLimiting;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
@@ -14,6 +15,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
 using HigenAbsa.Infrastructure;
+using HigenAbsa.Infrastructure.Jobs;
 using HigenAbsa.Modules.CoreSync;
 using HigenAbsa.Modules.Engagement;
 using HigenAbsa.Modules.Engagement.Endpoints;
@@ -21,6 +23,7 @@ using HigenAbsa.Modules.Inference;
 using HigenAbsa.Modules.Inference.Application.Services;
 using HigenAbsa.Modules.Reporting;
 using HigenAbsa.Modules.Security;
+using HigenAbsa.WebApi.Caching;
 using HigenAbsa.WebApi.Filters;
 using HigenAbsa.WebApi.Health;
 using HigenAbsa.WebApi.Middleware;
@@ -69,6 +72,7 @@ builder.Services.AddValidatorsFromAssemblies([
 builder.Services.AddHttpClient();
 builder.Services.AddSharedInfrastructure();
 builder.Services.AddDistributedMessaging(builder.Configuration, registerWebApiConsumers: true, isInferenceWorkerHost: false);
+builder.Services.AddPersistentJobScheduler(builder.Configuration);
 
 // Tự động nâng cấp IDistributedCache sang Redis nếu cấu hình ConnectionStrings:Redis
 var redisConnection = builder.Configuration.GetConnectionString("Redis");
@@ -81,13 +85,17 @@ if (!string.IsNullOrWhiteSpace(redisConnection))
     });
 }
 
-// Output Caching cho các endpoint Dashboard (TTL 30 giây, phân tách theo Query + Authorization)
+// Output Caching cho các endpoint Dashboard (TTL 30 giây, cho phép Authorization + cô lập theo TenantId)
 builder.Services.AddOutputCache(options =>
 {
-    options.AddPolicy("DashboardCache", policy => policy
-        .Expire(TimeSpan.FromSeconds(30))
-        .SetVaryByQuery("*")
-        .SetVaryByHeader("Authorization"));
+    options.AddPolicy("DashboardCache", new TenantAwareOutputCachePolicy());
+});
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
 });
 
 // 5. Đăng ký 5 Module Nghiệp vụ độc lập (5 DbContext & 5 Schema tách biệt)
@@ -274,7 +282,8 @@ builder.Services.AddSwaggerGen(c =>
 
 var app = builder.Build();
 
-// Middleware Pipeline
+// Middleware Pipeline (ForwardedHeaders đầu tiên để RateLimiter & Cookie Secure nhận đúng IP/Proto sau Nginx)
+app.UseForwardedHeaders();
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseSerilogRequestLogging();
@@ -285,7 +294,10 @@ app.Use(async (context, next) =>
     context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
     context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
     context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
-    context.Response.Headers.TryAdd("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'");
+    if (!context.Request.Path.StartsWithSegments("/swagger"))
+    {
+        context.Response.Headers.TryAdd("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'");
+    }
     if (!app.Environment.IsDevelopment())
     {
         context.Response.Headers.TryAdd("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -359,6 +371,12 @@ static Task WriteHealthResponse(HttpContext context, HealthReport report)
 
 app.MapHealthChecks("/api/health", new HealthCheckOptions { ResponseWriter = WriteHealthResponse });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = WriteHealthResponse
+});
+// /health: điểm kiểm tra tổng quát được Nginx proxy từ cổng Frontend (P1-FE-04 / TC-FE04-04)
+app.MapHealthChecks("/health", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready"),
     ResponseWriter = WriteHealthResponse

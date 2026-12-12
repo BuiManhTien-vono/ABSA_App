@@ -1,9 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using HigenAbsa.Modules.Engagement.Application.DTOs;
 using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Common;
 using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Domain;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Engagement.Application.Services;
 
@@ -13,7 +16,8 @@ public class TicketService(
     IStoreLookupContract storeLookup,
     IReviewLookupContract reviewLookup,
     IInferenceLookupContract inferenceLookup,
-    INotificationService? notificationService = null) : ITicketService
+    INotificationService? notificationService = null,
+    IServiceScopeFactory? scopeFactory = null) : ITicketService
 {
     public async Task<PagedResult<TicketListDto>> GetTicketsAsync(
         int page, int pageSize, string? status, string? priority, Guid? assignedToUserId)
@@ -32,14 +36,18 @@ public class TicketService(
         if (assignedToUserId.HasValue)
             query = query.Where(t => t.AssignedToUserId == assignedToUserId.Value);
 
-        var totalItems = await query.CountAsync();
-
-        var tickets = await query
+        var paged = await query
             .OrderByDescending(t => t.CreatedAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
+            .Select(t => new { Ticket = t, Total = query.Count() })
             .ToListAsync();
 
+        var totalItems = paged.Count > 0
+            ? paged[0].Total
+            : (page > 1 ? await query.CountAsync() : 0);
+
+        var tickets = paged.Select(x => x.Ticket).ToList();
         var reviewIds = tickets.Select(t => t.ReviewId).Distinct().ToList();
         var assigneeIds = tickets
             .Where(t => t.AssignedToUserId.HasValue)
@@ -47,8 +55,8 @@ public class TicketService(
             .Distinct()
             .ToList();
 
-        var reviewsById = await reviewLookup.GetByIdsAsync(reviewIds);
-        var usersById = await userLookup.GetByIdsAsync(assigneeIds);
+        var reviewsById = reviewIds.Count > 0 ? await reviewLookup.GetByIdsAsync(reviewIds) : [];
+        var usersById = assigneeIds.Count > 0 ? await userLookup.GetByIdsAsync(assigneeIds) : [];
 
         var items = new List<TicketListDto>(tickets.Count);
         foreach (var t in tickets)
@@ -64,8 +72,9 @@ public class TicketService(
                 ReviewId = t.ReviewId,
                 ReviewComment = review?.ReviewText ?? t.Description,
                 ReviewRating = (byte)(review?.Rating ?? 1),
-                CustomerName = t.CustomerName,
+                CustomerName = t.CustomerName ?? review?.CustomerName,
                 AssignedToName = assignedToName,
+                StoreName = review?.StoreName,
                 Priority = t.Priority,
                 Status = t.Status,
                 CreatedAt = t.CreatedAt,
@@ -77,6 +86,58 @@ public class TicketService(
         }
 
         return new PagedResult<TicketListDto>(items, totalItems, page, pageSize);
+    }
+
+    public async Task<TicketDetailDto> CreateTicketAsync(CreateTicketRequest request)
+    {
+        var review = await reviewLookup.GetByIdAsync(request.ReviewId)
+            ?? throw new KeyNotFoundException($"Review '{request.ReviewId}' not found.");
+
+        if (await db.Tickets.AnyAsync(t => t.ReviewId == request.ReviewId))
+            throw new InvalidOperationException($"A ticket already exists for review '{request.ReviewId}'.");
+
+        var now = DateTimeOffset.UtcNow;
+        var priority = !string.IsNullOrWhiteSpace(request.Priority)
+            ? request.Priority.Trim().ToUpperInvariant()
+            : TicketPriorityPolicy.FromRating(review.Rating);
+        var assigneeId = await RoundRobinAssigneeHelper.PickNextAsync(db, userLookup);
+
+        var ticket = new Ticket
+        {
+            Id = Guid.NewGuid(),
+            ReviewId = review.ReviewId,
+            StoreId = review.StoreId,
+            CustomerName = string.IsNullOrWhiteSpace(request.CustomerName)
+                ? (review.CustomerName ?? "Khách hàng")
+                : request.CustomerName.Trim(),
+            CustomerPhone = request.CustomerPhone?.Trim(),
+            Title = request.Title.Trim(),
+            Description = string.IsNullOrWhiteSpace(request.Description) ? review.ReviewText : request.Description.Trim(),
+            Priority = priority,
+            Status = "OPEN",
+            AssignedToUserId = assigneeId,
+            DueAt = TicketSlaPolicy.CalculateDueAt(priority, now),
+            IsSlaBreached = false,
+            CreatedAt = now
+        };
+
+        db.Tickets.Add(ticket);
+        await db.SaveChangesAsync();
+
+        if (notificationService != null)
+        {
+            await notificationService.CreateAndDispatchAsync(
+                userId: null,
+                storeId: ticket.StoreId,
+                type: "TICKET_CREATED",
+                severity: ticket.Priority is "URGENT" or "HIGH" ? "WARNING" : "INFO",
+                title: $"Ticket mới [{ticket.Priority}]: {ticket.Title}",
+                message: $"Ticket CSKH vừa được tạo cho khách hàng {ticket.CustomerName}.",
+                referenceId: ticket.Id,
+                referenceType: "TICKET");
+        }
+
+        return (await GetTicketByIdAsync(ticket.Id))!;
     }
 
     public async Task<TicketDetailDto?> GetTicketByIdAsync(Guid id)
@@ -258,17 +319,61 @@ public class TicketService(
 
     public async Task<int> EscalateOverdueTicketsAsync(DateTimeOffset nowUtc, CancellationToken ct = default)
     {
-        var overdueTickets = await db.Tickets
+        var overdueRefs = await db.Tickets
+            .IgnoreQueryFilters()
+            .AsNoTracking()
             .Where(t => (t.Status == "OPEN" || t.Status == "IN_PROGRESS")
                 && !t.IsSlaBreached
                 && t.DueAt != null
                 && t.DueAt < nowUtc)
+            .Select(t => new { t.Id, t.TenantId })
             .ToListAsync(ct);
 
-        if (overdueTickets.Count == 0)
+        if (overdueRefs.Count == 0)
             return 0;
 
-        foreach (var ticket in overdueTickets)
+        int totalEscalated = 0;
+        foreach (var tenantGroup in overdueRefs.GroupBy(x => x.TenantId))
+        {
+            using var tenantCtx = AmbientTenantContext.Use(tenantGroup.Key);
+            var ids = tenantGroup.Select(x => x.Id).ToList();
+
+            if (scopeFactory != null)
+            {
+                using var tenantScope = scopeFactory.CreateScope();
+                var tenantDb = tenantScope.ServiceProvider.GetRequiredService<EngagementDbContext>();
+                var tenantNotifier = tenantScope.ServiceProvider.GetService<INotificationService>();
+                totalEscalated += await EscalateTenantTicketsAsync(tenantDb, tenantNotifier, ids, nowUtc, useIgnoreFilters: false, ct);
+            }
+            else
+            {
+                totalEscalated += await EscalateTenantTicketsAsync(db, notificationService, ids, nowUtc, useIgnoreFilters: true, ct);
+            }
+        }
+
+        return totalEscalated;
+    }
+
+    private static async Task<int> EscalateTenantTicketsAsync(
+        EngagementDbContext targetDb,
+        INotificationService? targetNotifier,
+        List<Guid> ticketIds,
+        DateTimeOffset nowUtc,
+        bool useIgnoreFilters,
+        CancellationToken ct)
+    {
+        IQueryable<Ticket> query = useIgnoreFilters
+            ? targetDb.Tickets.IgnoreQueryFilters()
+            : targetDb.Tickets;
+
+        var tickets = await query
+            .Where(t => ticketIds.Contains(t.Id) && !t.IsSlaBreached)
+            .ToListAsync(ct);
+
+        if (tickets.Count == 0)
+            return 0;
+
+        foreach (var ticket in tickets)
         {
             ticket.IsSlaBreached = true;
             ticket.EscalatedAt = nowUtc;
@@ -276,13 +381,13 @@ public class TicketService(
             ticket.UpdatedAt = nowUtc;
         }
 
-        await db.SaveChangesAsync(ct);
+        await targetDb.SaveChangesAsync(ct);
 
-        if (notificationService != null)
+        if (targetNotifier != null)
         {
-            foreach (var ticket in overdueTickets)
+            foreach (var ticket in tickets)
             {
-                await notificationService.CreateAndDispatchAsync(
+                await targetNotifier.CreateAndDispatchAsync(
                     userId: ticket.AssignedToUserId,
                     storeId: ticket.StoreId,
                     type: "SLA_BREACHED",
@@ -295,6 +400,62 @@ public class TicketService(
             }
         }
 
-        return overdueTickets.Count;
+        return tickets.Count;
+    }
+
+    public async Task<List<TicketCommentDto>> GetCommentsAsync(Guid ticketId, CancellationToken ct = default)
+    {
+        return await db.TicketComments
+            .AsNoTracking()
+            .Where(c => c.TicketId == ticketId)
+            .OrderBy(c => c.CreatedAt)
+            .Select(c => new TicketCommentDto
+            {
+                Id = c.Id,
+                TicketId = c.TicketId,
+                AuthorUserId = c.AuthorUserId,
+                AuthorName = c.AuthorName,
+                Content = c.Content,
+                IsInternal = c.IsInternal,
+                CreatedAt = c.CreatedAt
+            })
+            .ToListAsync(ct);
+    }
+
+    public async Task<TicketCommentDto?> AddCommentAsync(
+        Guid ticketId, Guid authorUserId, CreateTicketCommentRequest request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Content))
+            throw new ArgumentException("Comment content cannot be empty.");
+
+        var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == ticketId, ct);
+        if (ticket == null) return null;
+
+        var author = await userLookup.GetByIdAsync(authorUserId, ct);
+        var comment = new TicketComment
+        {
+            Id = Guid.NewGuid(),
+            TenantId = ticket.TenantId,
+            TicketId = ticket.Id,
+            AuthorUserId = authorUserId,
+            AuthorName = author?.FullName ?? "Nhân viên CSKH",
+            Content = request.Content.Trim(),
+            IsInternal = request.IsInternal,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        db.TicketComments.Add(comment);
+        await db.SaveChangesAsync(ct);
+
+        return new TicketCommentDto
+        {
+            Id = comment.Id,
+            TicketId = comment.TicketId,
+            AuthorUserId = comment.AuthorUserId,
+            AuthorName = comment.AuthorName,
+            Content = comment.Content,
+            IsInternal = comment.IsInternal,
+            CreatedAt = comment.CreatedAt
+        };
     }
 }

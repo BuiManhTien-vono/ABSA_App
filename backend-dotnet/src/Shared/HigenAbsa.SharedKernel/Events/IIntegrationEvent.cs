@@ -29,5 +29,20 @@ public interface IInMemoryEventBus
 {
     Task PublishAsync<TEvent>(TEvent integrationEvent, CancellationToken cancellationToken = default)
         where TEvent : class, IIntegrationEvent;
+
+    async Task PublishManyAsync<TEvent>(IEnumerable<TEvent> integrationEvents, CancellationToken cancellationToken = default)
+        where TEvent : class, IIntegrationEvent
+    {
+        foreach (var ev in integrationEvents)
+            await PublishAsync(ev, cancellationToken);
+    }
+}
+
+/// <summary>
+/// REQ-REM-02: Cho phép gom thao tác DbContext của Module + lưu OutboxMessages vào cùng 1 DbTransaction / SqlConnection.
+/// </summary>
+public interface IOutboxTransactionRunner
+{
+    Task ExecuteAsync(object dbContext, Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default);
 }
 

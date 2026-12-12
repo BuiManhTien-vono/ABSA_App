@@ -66,6 +66,112 @@ describe('Mục 1 (FE Security trên RAM) - Nhóm 1.3: Bảo vệ đường dẫ
 
     // 3. Assert (Kiểm chứng): Chuẩn ISO/IEC 25010 (Access Control / RBAC) yêu cầu không được render trang Quản lý Tài Khoản Người Dùng của Admin
     expect(screen.queryByText('Quản lý Tài Khoản Người Dùng')).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByText('403 FORBIDDEN')).toBeTruthy();
+    });
+  });
+
+  it('[TC-FE02-01] AuthProvider gọi GET /api/v1/auth/me khi khởi động, đồng bộ role mới và ẩn menu /users trên Sidebar', async () => {
+    localStorage.setItem('absa_token', 'valid-token');
+    localStorage.setItem('absa_user', JSON.stringify({ id: 'u1', email: 'a@higen.vn', fullName: 'Admin Cũ', role: 'ADMIN' }));
+    const fetchMock = vi.fn((url) => {
+      if (String(url).includes('/api/v1/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 'u1',
+            email: 'a@higen.vn',
+            full_name: 'Nhân Viên Mới',
+            role: 'CSKH_STAFF',
+            is_active: true,
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    });
+    globalThis.fetch = fetchMock;
+    window.history.pushState({}, '', '/overview');
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/v1/auth/me'))).toBe(true);
+      const synced = JSON.parse(localStorage.getItem('absa_user'));
+      expect(synced.role).toBe('CSKH_STAFF');
+      expect(synced.fullName).toBe('Nhân Viên Mới');
+      expect(screen.getByText('Nhân viên CSKH')).toBeTruthy();
+      expect(screen.queryByText('Quản lý User')).toBeNull();
+    });
+  });
+
+  it('[TC-FE02-01b] Thu hồi phiên và đẩy về /login khi /auth/me trả is_active=false', async () => {
+    localStorage.setItem('absa_token', 'valid-token');
+    localStorage.setItem('absa_user', JSON.stringify({ id: 'u1', email: 'a@higen.vn', role: 'ADMIN' }));
+    globalThis.fetch = vi.fn((url) => {
+      if (String(url).includes('/api/v1/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'u1', email: 'a@higen.vn', role: 'ADMIN', is_active: false }),
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    });
+    window.history.pushState({}, '', '/overview');
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(localStorage.getItem('absa_token')).toBeNull();
+      expect(localStorage.getItem('absa_user')).toBeNull();
+      expect(window.location.pathname).toBe('/login');
+      expect(screen.getByText('Đăng nhập khách hàng')).toBeTruthy();
+    });
+  });
+
+  it('[TC-FE02-01c] Đồng bộ đúng vào sessionStorage và thu hồi phiên đẩy về /login khi /auth/me trả 403/404', async () => {
+    sessionStorage.setItem('absa_token', 'sess-token');
+    sessionStorage.setItem('absa_user', JSON.stringify({ id: 'u2', email: 'sess@higen.vn', role: 'ADMIN' }));
+    globalThis.fetch = vi.fn((url) => {
+      if (String(url).includes('/api/v1/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'u2', email: 'sess@higen.vn', full_name: 'Quản lý Mới', role: 'STORE_MANAGER', is_active: true }),
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    });
+    window.history.pushState({}, '', '/overview');
+
+    const { unmount } = render(<App />);
+
+    await waitFor(() => {
+      expect(JSON.parse(sessionStorage.getItem('absa_user')).role).toBe('STORE_MANAGER');
+      expect(localStorage.getItem('absa_user')).toBeNull();
+      expect(screen.queryByText('Quản lý User')).toBeNull();
+    });
+    unmount();
+
+    sessionStorage.setItem('absa_token', 'sess-token-revoked');
+    sessionStorage.setItem('absa_user', JSON.stringify({ id: 'u2', email: 'sess@higen.vn', role: 'ADMIN' }));
+    globalThis.fetch = vi.fn((url) => {
+      if (String(url).includes('/api/v1/auth/me')) {
+        return Promise.resolve({ ok: false, status: 403, json: async () => ({ detail: 'Forbidden' }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    });
+    window.history.pushState({}, '', '/overview');
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(sessionStorage.getItem('absa_token')).toBeNull();
+      expect(sessionStorage.getItem('absa_user')).toBeNull();
+      expect(window.location.pathname).toBe('/login');
+      expect(screen.getByText('Đăng nhập khách hàng')).toBeTruthy();
+    });
   });
 
   it('[TC-FE-SEC-12] Chịu lỗi (Fault Tolerance): Không bị sập ứng dụng khi dữ liệu JSON của absa_user trong localStorage bị hỏng', () => {

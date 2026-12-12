@@ -16,6 +16,9 @@ public sealed class HttpTenantProvider(IHttpContextAccessor? httpContextAccessor
             if (AmbientTenantContext.CurrentTenantId is Guid ambient && ambient != Guid.Empty)
                 return ambient;
 
+            if (IsSuperAdmin && TryGetHeaderTenantId(out var headerTenant))
+                return headerTenant;
+
             var claim = httpContextAccessor?.HttpContext?.User?.FindFirstValue(TenantConstants.ClaimType);
             if (Guid.TryParse(claim, out var parsed) && parsed != Guid.Empty)
                 return parsed;
@@ -31,9 +34,22 @@ public sealed class HttpTenantProvider(IHttpContextAccessor? httpContextAccessor
             if (AmbientTenantContext.CurrentTenantId is Guid ambient && ambient != Guid.Empty)
                 return true;
 
+            if (IsSuperAdmin && TryGetHeaderTenantId(out _))
+                return true;
+
             var claim = httpContextAccessor?.HttpContext?.User?.FindFirstValue(TenantConstants.ClaimType);
             return Guid.TryParse(claim, out var parsed) && parsed != Guid.Empty;
         }
+    }
+
+    private bool TryGetHeaderTenantId(out Guid tenantId)
+    {
+        tenantId = Guid.Empty;
+        var httpContext = httpContextAccessor?.HttpContext;
+        if (httpContext?.Request.Headers.TryGetValue(TenantConstants.HeaderName, out var values) != true)
+            return false;
+
+        return Guid.TryParse(values.FirstOrDefault(), out tenantId) && tenantId != Guid.Empty;
     }
 
     public bool IsSuperAdmin

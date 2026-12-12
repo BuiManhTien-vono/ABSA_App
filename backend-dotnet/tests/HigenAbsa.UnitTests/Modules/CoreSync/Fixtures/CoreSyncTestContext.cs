@@ -50,8 +50,10 @@ public sealed class CoreSyncTestContext : IDisposable
 public sealed class FakeInferenceLookup : IInferenceLookupContract
 {
     public Dictionary<Guid, InferenceSummaryContractDto> Analyses { get; } = [];
+    public Dictionary<string, List<Guid>> KeywordReviewIds { get; } = new(StringComparer.OrdinalIgnoreCase);
     public int GetAnalysisByReviewIdCalls { get; private set; }
     public int GetAnalysesByReviewIdsCalls { get; private set; }
+    public int GetReviewIdsByKeywordCalls { get; private set; }
 
     public Task<InferenceSummaryContractDto?> GetAnalysisByReviewIdAsync(
         Guid reviewId,
@@ -74,5 +76,36 @@ public sealed class FakeInferenceLookup : IInferenceLookupContract
                 result[id] = dto;
         }
         return Task.FromResult(result);
+    }
+
+    public Task<IReadOnlyList<Guid>> GetReviewIdsByKeywordAsync(
+        string keyword,
+        CancellationToken cancellationToken = default)
+    {
+        GetReviewIdsByKeywordCalls++;
+        if (KeywordReviewIds.TryGetValue(keyword.Trim(), out var ids))
+            return Task.FromResult<IReadOnlyList<Guid>>(ids.ToList());
+        return Task.FromResult<IReadOnlyList<Guid>>([]);
+    }
+
+    public int GetReviewIdsBySentimentCalls { get; private set; }
+
+    public Task<IReadOnlyList<Guid>> GetReviewIdsBySentimentAsync(
+        string sentiment,
+        bool includeMixed = false,
+        IEnumerable<Guid>? candidateReviewIds = null,
+        CancellationToken cancellationToken = default)
+    {
+        GetReviewIdsBySentimentCalls++;
+        var normalized = sentiment.Trim().ToUpperInvariant();
+        var mixedToo = includeMixed && normalized == "NEG";
+        var candidates = candidateReviewIds?.ToHashSet();
+        IReadOnlyList<Guid> ids = Analyses
+            .Where(kv => (candidates == null || candidates.Contains(kv.Key))
+                         && (string.Equals(kv.Value.OverallSentiment, normalized, StringComparison.OrdinalIgnoreCase)
+                             || (mixedToo && string.Equals(kv.Value.OverallSentiment, "MIXED", StringComparison.OrdinalIgnoreCase))))
+            .Select(kv => kv.Key)
+            .ToList();
+        return Task.FromResult(ids);
     }
 }

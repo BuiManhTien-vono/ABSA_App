@@ -23,6 +23,60 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("HigenAbsa.Modules.Inference.Domain.ExcelBatchJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("ReviewIdsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("StoreName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("TotalRows")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("TenantId");
+
+                    b.ToTable("ExcelBatchJobs", "inference");
+                });
+
             modelBuilder.Entity("HigenAbsa.Modules.Inference.Domain.LabelFeedback", b =>
                 {
                     b.Property<Guid>("Id")
@@ -62,6 +116,9 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<Guid?>("SubmittedByUserId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -70,6 +127,8 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.HasIndex("CorrectedOverall");
 
                     b.HasIndex("ExportedForTraining");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("LabelFeedbacks", "inference");
                 });
@@ -125,6 +184,9 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<string>("SuggestedSellerResponse")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -134,6 +196,8 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
 
                     b.HasIndex("ReviewId")
                         .IsUnique();
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("ReviewAIAnalysis", "inference");
                 });
@@ -194,11 +258,16 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<float?>("SentimentThreshold")
                         .HasColumnType("real");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MacroCategory");
 
                     b.HasIndex("ReviewId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("ReviewAspects", "inference");
                 });
@@ -219,12 +288,19 @@ namespace HigenAbsa.Modules.Inference.Infrastructure.Migrations
                     b.Property<Guid>("ReviewId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<float>("Weight")
                         .HasColumnType("real");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Keyword");
+
                     b.HasIndex("ReviewId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("ReviewKeywords", "inference");
                 });

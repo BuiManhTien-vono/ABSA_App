@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HigenAbsa.Modules.Engagement.Application.DTOs;
+using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Endpoints;
 using HigenAbsa.SharedKernel.Contracts;
 using HigenAbsa.SharedKernel.Events;
@@ -112,6 +113,7 @@ public class ResponseAndAutomationTests
         using var context = new EngagementTestContext();
         var reviewId = Guid.NewGuid();
         var staffId = Guid.NewGuid();
+        context.ReviewLookup.Reviews[reviewId] = new ReviewContractDto(reviewId, Guid.NewGuid(), 5, "Tốt", DateTimeOffset.UtcNow, "PENDING");
         context.UserLookup.Users[staffId] = new UserContractDto(
             staffId, "Lê Mỹ Duyên", "duyen.cskh@higen.vn", "CSKH_STAFF", true);
 
@@ -224,6 +226,7 @@ public class ResponseAndAutomationTests
         // 1. Arrange (Chuẩn bị): Tạo 1 Rule bật chỉ áp dụng [4..5] sao và 1 Rule đang tắt cho [1..3] sao
         using var context = new EngagementTestContext();
         var storeId = Guid.NewGuid();
+        context.StoreLookup.Stores[storeId] = new StoreContractDto(storeId, "Store Biên", 1, "SHOPEE", "CONNECTED");
         var tmpl = await context.ResponseService.CreateTemplateAsync(new CreateTemplateRequest
         {
             StoreId = storeId,
@@ -322,6 +325,7 @@ public class ResponseAndAutomationTests
         using var context = new EngagementTestContext();
         var storeId = Guid.NewGuid();
         var adminId = Guid.NewGuid();
+        context.StoreLookup.Stores[storeId] = new StoreContractDto(storeId, "Store Mall", 1, "SHOPEE", "CONNECTED");
 
         var globalTmpl = await context.ResponseService.CreateTemplateAsync(new CreateTemplateRequest
         {
@@ -396,6 +400,7 @@ public class ResponseAndAutomationTests
 
         // 1. DRAFT_FOR_REVIEW + AutoCreateTicket
         var storeDraft = Guid.NewGuid();
+        context.StoreLookup.Stores[storeDraft] = new StoreContractDto(storeDraft, "Store Draft", 1, "SHOPEE", "CONNECTED");
         var draftRule = await context.ResponseService.CreateRuleAsync(new CreateRuleRequest
         {
             StoreId = storeDraft,
@@ -422,6 +427,7 @@ public class ResponseAndAutomationTests
 
         // 2. AUTO_REPLY_DELAYED
         var storeDelayed = Guid.NewGuid();
+        context.StoreLookup.Stores[storeDelayed] = new StoreContractDto(storeDelayed, "Store Delayed", 1, "SHOPEE", "CONNECTED");
         await context.ResponseService.CreateRuleAsync(new CreateRuleRequest
         {
             StoreId = storeDelayed,
@@ -443,6 +449,7 @@ public class ResponseAndAutomationTests
 
         // 3. CREATE_TICKET_ONLY
         var storeTicketOnly = Guid.NewGuid();
+        context.StoreLookup.Stores[storeTicketOnly] = new StoreContractDto(storeTicketOnly, "Store Ticket Only", 1, "SHOPEE", "CONNECTED");
         await context.ResponseService.CreateRuleAsync(new CreateRuleRequest
         {
             StoreId = storeTicketOnly,
@@ -469,6 +476,8 @@ public class ResponseAndAutomationTests
         var adminId = Guid.NewGuid();
         var storeLlm = Guid.NewGuid();
         var storeFallback = Guid.NewGuid();
+        context.StoreLookup.Stores[storeLlm] = new StoreContractDto(storeLlm, "Store LLM", 1, "SHOPEE", "CONNECTED");
+        context.StoreLookup.Stores[storeFallback] = new StoreContractDto(storeFallback, "Store Fallback", 1, "SHOPEE", "CONNECTED");
 
         var tmpl = await context.ResponseService.CreateTemplateAsync(new CreateTemplateRequest
         {
@@ -521,5 +530,42 @@ public class ResponseAndAutomationTests
         Assert.Contains("Tai nghe TWS", resp2.ResponseText);
         Assert.DoesNotContain("{", resp2.ResponseText);
         Assert.DoesNotContain("}", resp2.ResponseText);
+    }
+
+    [Fact]
+    public async Task SendManualAndApproveDraftResponse_MarksReviewRepliedViaContract()
+    {
+        using var context = new EngagementTestContext();
+        var storeId = Guid.NewGuid();
+        var staffId = Guid.NewGuid();
+        var revManual = Guid.NewGuid();
+        var revDraft = Guid.NewGuid();
+
+        context.UserLookup.Users[staffId] = new UserContractDto(staffId, "CSKH Mai", "mai@higen.vn", "CSKH_STAFF", true);
+        context.ReviewLookup.Reviews[revManual] = new ReviewContractDto(revManual, storeId, 5, "Quá tốt", DateTimeOffset.UtcNow, "ANALYZED");
+        context.ReviewLookup.Reviews[revDraft] = new ReviewContractDto(revDraft, storeId, 3, "Tạm ổn", DateTimeOffset.UtcNow, "ANALYZED");
+
+        var sentManual = await context.ResponseService.SendManualResponseAsync(
+            revManual, new SendResponseRequest { ResponseText = "Cảm ơn bạn đã ủng hộ shop!" }, staffId);
+        Assert.Equal("SUCCESS", sentManual.Status);
+        Assert.Contains(revManual, context.ReviewLookup.RepliedReviewIds);
+
+        var draft = new ReviewResponse
+        {
+            Id = Guid.NewGuid(),
+            ReviewId = revDraft,
+            ResponseText = "Shop ghi nhận góp ý của bạn ạ!",
+            ResponseType = "AUTOMATIC",
+            Status = "DRAFT",
+            SentAt = DateTimeOffset.UtcNow,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        context.DbContext.ReviewResponses.Add(draft);
+        await context.DbContext.SaveChangesAsync();
+
+        var approved = await context.ResponseService.ApproveDraftResponseAsync(draft.Id, staffId);
+        Assert.NotNull(approved);
+        Assert.Equal("SENT", approved!.Status);
+        Assert.Contains(revDraft, context.ReviewLookup.RepliedReviewIds);
     }
 }

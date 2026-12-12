@@ -55,7 +55,13 @@ public class AuditLogService(
             query = query.Where(a => a.CreatedAt >= dateFrom.Value);
 
         if (dateTo.HasValue)
-            query = query.Where(a => a.CreatedAt <= dateTo.Value);
+        {
+            // dateTo chỉ có ngày (00:00:00) -> mở rộng đến hết ngày để lọc đúng.
+            var upper = dateTo.Value.TimeOfDay == TimeSpan.Zero
+                ? dateTo.Value.Date.AddDays(1).AddTicks(-1)
+                : dateTo.Value;
+            query = query.Where(a => a.CreatedAt <= upper);
+        }
 
         var totalItems = await query.CountAsync();
 

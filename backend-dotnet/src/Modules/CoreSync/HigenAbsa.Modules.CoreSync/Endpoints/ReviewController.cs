@@ -22,9 +22,10 @@ public class ReviewController(IReviewService reviewService) : ControllerBase
         [FromQuery] byte? rating = null,
         [FromQuery] string? sentiment = null,
         [FromQuery] string? status = null,
-        [FromQuery] string? search = null)
+        [FromQuery] string? search = null,
+        [FromQuery] bool includeMixed = false)
     {
-        var result = await reviewService.GetReviewsAsync(page, pageSize, storeId, productId, rating, sentiment, status, search);
+        var result = await reviewService.GetReviewsAsync(page, pageSize, storeId, productId, rating, sentiment, status, search, includeMixed);
         return Ok(result);
     }
 

@@ -32,11 +32,11 @@ public class NotificationAndAlertingTests
         Assert.Equal(2, pageA.TotalCount);
         Assert.Equal(2, pageA.UnreadCount);
 
-        // Kiểm chứng SignalR đã đẩy 3 event ReceiveNotification vào đúng group (all-staff / user:{id})
+        // Kiểm chứng SignalR đã đẩy 3 event ReceiveNotification vào đúng group cô lập theo Tenant
         Assert.Equal(3, context.HubContext.SentMessages.Count);
-        Assert.Equal(NotificationHub.AllStaffGroup, context.HubContext.SentMessages[0].Group);
+        Assert.Equal(NotificationHub.TenantAllStaffGroup(HigenAbsa.SharedKernel.Tenancy.TenantConstants.DefaultTenantId), context.HubContext.SentMessages[0].Group);
         Assert.Equal("ReceiveNotification", context.HubContext.SentMessages[0].Method);
-        Assert.Equal(NotificationHub.UserGroup(userA), context.HubContext.SentMessages[1].Group);
+        Assert.Equal(NotificationHub.TenantUserGroup(HigenAbsa.SharedKernel.Tenancy.TenantConstants.DefaultTenantId, userA), context.HubContext.SentMessages[1].Group);
 
         // Đánh dấu đã đọc 1 thông báo -> unread_count giảm còn 1, lọc unreadOnly chỉ trả 1 dòng
         await context.NotificationService.MarkAsReadAsync(n2.Id, userA);

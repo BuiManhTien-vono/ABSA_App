@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -33,6 +34,23 @@ public class TicketController(ITicketService ticketService) : ControllerBase
         var ticket = await ticketService.GetTicketByIdAsync(id);
         if (ticket == null) return NotFound(new { detail = "Ticket not found." });
         return Ok(ticket);
+    }
+
+    [HttpPost]
+    [ProducesResponseType(typeof(TicketDetailDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreateTicket([FromBody] CreateTicketRequest request)
+    {
+        try
+        {
+            var created = await ticketService.CreateTicketAsync(request);
+            return CreatedAtAction(nameof(GetTicketById), new { id = created.Id }, created);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { detail = ex.Message });
+        }
     }
 
     [HttpPut("{id:guid}/assign")]
@@ -79,6 +97,38 @@ public class TicketController(ITicketService ticketService) : ControllerBase
     {
         var stats = await ticketService.GetTicketStatsAsync();
         return Ok(stats);
+    }
+
+    [HttpGet("{id:guid}/comments")]
+    [ProducesResponseType(typeof(List<TicketCommentDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetTicketComments(Guid id, CancellationToken ct = default)
+    {
+        var comments = await ticketService.GetCommentsAsync(id, ct);
+        return Ok(comments);
+    }
+
+    [HttpPost("{id:guid}/comments")]
+    [ProducesResponseType(typeof(TicketCommentDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AddTicketComment(
+        Guid id,
+        [FromBody] CreateTicketCommentRequest request,
+        CancellationToken ct = default)
+    {
+        var rawId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(rawId, out var userId))
+            return Unauthorized(new { detail = "Invalid user claim." });
+
+        try
+        {
+            var created = await ticketService.AddCommentAsync(id, userId, request, ct);
+            if (created == null) return NotFound(new { detail = "Ticket not found." });
+            return StatusCode(StatusCodes.Status201Created, created);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { detail = ex.Message });
+        }
     }
 }
 

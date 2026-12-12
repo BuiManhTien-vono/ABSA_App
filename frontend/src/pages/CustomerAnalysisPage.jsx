@@ -15,6 +15,22 @@ function formatRisk(riskLevel) {
   return 'Bình thường';
 }
 
+function normalizeCustomerDetail(d) {
+  if (!d) return null;
+  return {
+    ...d,
+    displayName: d.displayName ?? d.display_name ?? 'Khách hàng ẩn danh',
+    platformUserId: d.platformUserId ?? d.platform_user_id ?? '',
+    storeName: d.storeName ?? d.store_name ?? '',
+    riskLevel: d.riskLevel ?? d.risk_level ?? 'NORMAL',
+    totalReviewsCount: d.totalReviewsCount ?? d.total_reviews_count ?? 0,
+    averageRating: Number(d.averageRating ?? d.average_rating ?? d.avgRating ?? 0),
+    posCount: d.posCount ?? d.pos_count ?? 0,
+    neuCount: d.neuCount ?? d.neu_count ?? 0,
+    negCount: d.negCount ?? d.neg_count ?? 0,
+  };
+}
+
 export default function CustomerAnalysisPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -27,22 +43,16 @@ export default function CustomerAnalysisPage() {
     let active = true;
 
     async function loadCustomer() {
-      const customerFromNavigation = location.state?.customer;
-      if (customerFromNavigation) {
-        setCustomer({
-          ...customerFromNavigation,
-          averageRating: customerFromNavigation.averageRating ?? customerFromNavigation.avgRating ?? 0,
-        });
-        setLoading(false);
-        return;
-      }
-
       try {
         setLoading(true);
         const detail = await customerService.getCustomerById(id);
-        if (active) setCustomer(detail);
+        if (active) setCustomer(normalizeCustomerDetail(detail));
       } catch (err) {
-        if (active) setError(err.message || 'Không thể tải phân tích khách hàng.');
+        if (location.state?.customer && active) {
+          setCustomer(normalizeCustomerDetail(location.state.customer));
+        } else if (active) {
+          setError(err.message || 'Không thể tải phân tích khách hàng.');
+        }
       } finally {
         if (active) setLoading(false);
       }

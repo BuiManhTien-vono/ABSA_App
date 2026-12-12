@@ -13,9 +13,10 @@ export const responseService = {
   updateRule: (id, data) => apiClient.put(`/api/v1/automation-rules/${id}`, data),
   toggleRule: (id) => apiClient.put(`/api/v1/automation-rules/${id}/toggle`),
 
-  // Manual Response & History
-  sendResponse: (reviewId, responseText) => apiClient.post(`/api/v1/reviews/${reviewId}/respond`, { responseText }),
+  // Manual Response & History / Draft Approval
+  sendResponse: (reviewId, responseText) => apiClient.post(`/api/v1/reviews/${reviewId}/respond`, { response_text: responseText }),
   getResponseHistory: (reviewId) => apiClient.get(`/api/v1/reviews/${reviewId}/responses`),
+  approveResponse: (id) => apiClient.put(`/api/v1/responses/${id}/approve`, {}),
 };
 
 export default responseService;

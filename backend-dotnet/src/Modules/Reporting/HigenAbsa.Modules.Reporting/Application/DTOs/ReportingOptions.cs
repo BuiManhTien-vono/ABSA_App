@@ -18,6 +18,7 @@ public class WeeklyDigestOptions
     public const string SectionName = "Reporting:WeeklyDigest";
 
     public bool Enabled { get; set; } = false;
+    public string DayOfWeek { get; set; } = "Monday";
     public int Hour { get; set; } = 8;
     public int Minute { get; set; } = 0;
     public List<string> RecipientEmails { get; set; } = [];

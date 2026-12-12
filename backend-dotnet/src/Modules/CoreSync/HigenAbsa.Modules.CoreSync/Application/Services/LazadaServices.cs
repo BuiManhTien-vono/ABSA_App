@@ -169,7 +169,8 @@ public class LazadaApiService(
     IInMemoryEventBus eventBus,
     IInferenceLookupContract inferenceLookup,
     ILogger<LazadaApiService> logger,
-    ISecretProtector? secretProtector = null) : ILazadaApiService
+    ISecretProtector? secretProtector = null,
+    IOutboxTransactionRunner? outboxTx = null) : ILazadaApiService
 {
     private readonly ISecretProtector _secretProtector = secretProtector ?? PassThroughSecretProtector.Instance;
     public async Task<LazadaReviewListResponse> GetProductReviewListAsync(
@@ -217,6 +218,13 @@ public class LazadaApiService(
         };
     }
 
+    private static string? BuyerKey(string? buyerName)
+    {
+        if (string.IsNullOrWhiteSpace(buyerName)) return null;
+        var key = buyerName.Trim();
+        return key.Length > 100 ? key[..100] : key;
+    }
+
     public async Task<LazadaSyncResultDto> SyncStoreReviewsAsync(Guid storeId, int maxPages = 3)
     {
         var store = await db.StoreConnections.FindAsync(storeId);
@@ -242,34 +250,121 @@ public class LazadaApiService(
             if (lazadaResult.Code != "0" || lazadaResult.Data?.Items == null || lazadaResult.Data.Items.Count == 0)
                 break;
 
-            foreach (var item in lazadaResult.Data.Items)
+            var items = lazadaResult.Data.Items;
+
+            // P1-BE-03: kiểm tra trùng theo lô (1 câu truy vấn) thay vì AnyAsync từng dòng.
+            var batchReviewIds = items.Select(i => $"LAZADA_{i.Id}").Distinct().ToList();
+            var existingReviewIds = (await db.Reviews
+                    .Where(r => batchReviewIds.Contains(r.PlatformReviewId))
+                    .Select(r => r.PlatformReviewId)
+                    .ToListAsync())
+                .ToHashSet(StringComparer.Ordinal);
+
+            var newItems = new List<LazadaReviewItem>();
+            foreach (var item in items)
             {
                 string platformReviewId = $"LAZADA_{item.Id}";
-                bool exists = await db.Reviews.AnyAsync(r => r.PlatformReviewId == platformReviewId);
-                if (exists)
+                if (!existingReviewIds.Add(platformReviewId))
                 {
                     skippedCount++;
                     continue;
+                }
+                newItems.Add(item);
+            }
+            if (newItems.Count == 0) continue;
+
+            // REQ-REM-03: upsert Product & Customer để Review luôn có ProductId / CustomerId.
+            var platformProductIds = newItems.Where(i => i.ItemId > 0).Select(i => i.ItemId.ToString()).Distinct().ToList();
+            var productsByPlatformId = (await db.Products
+                    .Where(p => p.StoreId == store.Id && platformProductIds.Contains(p.PlatformProductId))
+                    .ToListAsync())
+                .ToDictionary(p => p.PlatformProductId, StringComparer.Ordinal);
+
+            var buyerKeys = newItems
+                .Select(i => BuyerKey(i.BuyerName))
+                .Where(k => k != null).Select(k => k!).Distinct().ToList();
+            var customersByKey = (await db.Customers
+                    .Where(c => c.StoreId == store.Id && buyerKeys.Contains(c.PlatformUserId))
+                    .ToListAsync())
+                .ToDictionary(c => c.PlatformUserId, StringComparer.Ordinal);
+
+            var pageReviews = new List<Review>(newItems.Count);
+            foreach (var item in newItems)
+            {
+                Product? product = null;
+                if (item.ItemId > 0)
+                {
+                    var pid = item.ItemId.ToString();
+                    if (!productsByPlatformId.TryGetValue(pid, out product))
+                    {
+                        product = new Product
+                        {
+                            StoreId = store.Id,
+                            PlatformProductId = pid,
+                            Name = $"Sản phẩm Lazada #{pid}"
+                        };
+                        db.Products.Add(product);
+                        productsByPlatformId[pid] = product;
+                    }
+                }
+
+                Customer? customer = null;
+                var key = BuyerKey(item.BuyerName);
+                if (key != null && !customersByKey.TryGetValue(key, out customer))
+                {
+                    customer = new Customer
+                    {
+                        StoreId = store.Id,
+                        PlatformUserId = key,
+                        DisplayName = item.BuyerName?.Trim(),
+                        TotalReviewsCount = 0
+                    };
+                    db.Customers.Add(customer);
+                    customersByKey[key] = customer;
                 }
 
                 var review = new Review
                 {
                     StoreId = store.Id,
-                    PlatformReviewId = platformReviewId,
+                    ProductId = product?.Id,
+                    CustomerId = customer?.Id,
+                    PlatformReviewId = $"LAZADA_{item.Id}",
                     Rating = (byte)Math.Clamp(item.Rating, 1, 5),
                     CommentText = item.ReviewContent ?? "",
                     ReviewCreatedAt = DateTimeOffset.FromUnixTimeMilliseconds(item.CreateTime),
                     SyncedAt = DateTimeOffset.UtcNow,
                     Status = "PENDING"
                 };
-
+                pageReviews.Add(review);
                 db.Reviews.Add(review);
-                await db.SaveChangesAsync();
+            }
 
-                await eventBus.PublishAsync(new ReviewCreatedIntegrationEvent(
-                    review.Id, store.Id, review.Rating, review.CommentText, review.ReviewCreatedAt));
+            async Task PersistPageAsync(CancellationToken ct)
+            {
+                await db.SaveChangesAsync(ct);
 
-                var analysis = await inferenceLookup.GetAnalysisByReviewIdAsync(review.Id);
+                var pageEvents = pageReviews.Select(review =>
+                    new ReviewCreatedIntegrationEvent(
+                        review.Id, store.Id, review.Rating, review.CommentText ?? "", review.ReviewCreatedAt)
+                    {
+                        StoreName = store.StoreName
+                    }).ToList();
+                await eventBus.PublishManyAsync(pageEvents, ct);
+            }
+
+            if (outboxTx != null)
+                await outboxTx.ExecuteAsync(db, PersistPageAsync);
+            else
+                await PersistPageAsync(CancellationToken.None);
+
+            await CustomerRiskEvaluator.RefreshAsync(db,
+                pageReviews.Where(r => r.CustomerId.HasValue).Select(r => r.CustomerId!.Value).Distinct().ToList());
+
+            var analysesById = await inferenceLookup.GetAnalysesByReviewIdsAsync(pageReviews.Select(r => r.Id));
+
+            foreach (var review in pageReviews)
+            {
+                analysesById.TryGetValue(review.Id, out var analysis);
 
                 savedReviews.Add(new ReviewListDto
                 {
@@ -280,6 +375,7 @@ public class LazadaApiService(
                     Status = review.Status,
                     ReviewCreatedAt = review.ReviewCreatedAt,
                     StoreName = store.StoreName,
+                    ProductName = review.Product?.Name,
                     OverallSentiment = analysis?.OverallSentiment,
                     SentimentScore = analysis?.Confidence
                 });

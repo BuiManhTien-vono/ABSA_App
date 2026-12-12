@@ -4,6 +4,7 @@ public static class TenantConstants
 {
     public static readonly Guid DefaultTenantId = Guid.Parse("00000000-0000-0000-0000-000000000001");
     public const string ClaimType = "tenant_id";
+    public const string HeaderName = "X-Tenant-Id";
 }
 
 /// <summary>
@@ -60,5 +61,15 @@ public sealed class TenantAccessDeniedException(string message = "Cross-tenant a
 public interface ITenantQuotaContract
 {
     Task<bool> TryConsumeMonthlyQuotaAsync(Guid tenantId, int count = 1, CancellationToken cancellationToken = default);
+    Task RefundMonthlyQuotaAsync(Guid tenantId, int count = 1, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+}
+
+/// <summary>
+/// Hợp đồng truy vấn danh sách các Tenant đang hoạt động (dùng cho Worker định kỳ đa Tenant).
+/// </summary>
+public interface ITenantDirectoryContract
+{
+    Task<IReadOnlyList<Guid>> GetActiveTenantIdsAsync(CancellationToken cancellationToken = default);
 }
 

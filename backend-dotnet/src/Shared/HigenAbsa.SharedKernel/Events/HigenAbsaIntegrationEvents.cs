@@ -14,9 +14,12 @@ public sealed record ReviewCreatedIntegrationEvent(
     string ReviewText,
     DateTimeOffset ReviewCreatedAt) : IIntegrationEvent
 {
-    public Guid EventId { get; } = Guid.NewGuid();
-    public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid EventId { get; init; } = Guid.NewGuid();
+    public DateTimeOffset OccurredOnUtc { get; init; } = DateTimeOffset.UtcNow;
     public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
+    public string? CustomerName { get; init; }
+    public string? ProductName { get; init; }
+    public string? StoreName { get; init; }
 }
 
 /// <summary>
@@ -31,8 +34,8 @@ public sealed record ReviewAnalyzedIntegrationEvent(
     Guid? StoreId = null,
     int? Rating = null) : IIntegrationEvent
 {
-    public Guid EventId { get; } = Guid.NewGuid();
-    public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid EventId { get; init; } = Guid.NewGuid();
+    public DateTimeOffset OccurredOnUtc { get; init; } = DateTimeOffset.UtcNow;
     public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
 }
 
@@ -49,8 +52,8 @@ public sealed record NegativeReviewDetectedIntegrationEvent(
     string Description,
     string Priority) : IIntegrationEvent
 {
-    public Guid EventId { get; } = Guid.NewGuid();
-    public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid EventId { get; init; } = Guid.NewGuid();
+    public DateTimeOffset OccurredOnUtc { get; init; } = DateTimeOffset.UtcNow;
     public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
 }
 
@@ -65,8 +68,8 @@ public sealed record UserAuditIntegrationEvent(
     string? Details,
     string? IpAddress) : IIntegrationEvent
 {
-    public Guid EventId { get; } = Guid.NewGuid();
-    public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public Guid EventId { get; init; } = Guid.NewGuid();
+    public DateTimeOffset OccurredOnUtc { get; init; } = DateTimeOffset.UtcNow;
     public Guid TenantId { get; init; } = TenantConstants.DefaultTenantId;
 }
 

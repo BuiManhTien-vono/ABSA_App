@@ -44,6 +44,42 @@ public sealed class GlobalExceptionMiddleware(
             problem.Extensions["error"] = "CROSS_TENANT_ACCESS_DENIED";
             await context.Response.WriteAsync(JsonSerializer.Serialize(problem, SerializerOptions));
         }
+        catch (ArgumentException ex)
+        {
+            if (context.Response.HasStarted)
+                throw;
+
+            context.Response.ContentType = "application/problem+json";
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            var problem = new ProblemDetails
+            {
+                Type = "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+                Title = "Bad Request",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = ex.Message,
+                Instance = context.Request.Path
+            };
+            problem.Extensions["error"] = "BAD_REQUEST";
+            await context.Response.WriteAsync(JsonSerializer.Serialize(problem, SerializerOptions));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            if (context.Response.HasStarted)
+                throw;
+
+            context.Response.ContentType = "application/problem+json";
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            var problem = new ProblemDetails
+            {
+                Type = "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                Title = "Not Found",
+                Status = StatusCodes.Status404NotFound,
+                Detail = ex.Message,
+                Instance = context.Request.Path
+            };
+            problem.Extensions["error"] = "NOT_FOUND";
+            await context.Response.WriteAsync(JsonSerializer.Serialize(problem, SerializerOptions));
+        }
         catch (Exception ex)
         {
             var traceId = Activity.Current?.Id ?? context.TraceIdentifier;

@@ -6,6 +6,7 @@ using HigenAbsa.Modules.Security.Application.Contracts;
 using HigenAbsa.Modules.Security.Application.Services;
 using HigenAbsa.Modules.Security.Infrastructure;
 using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Jobs;
 using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Security;
@@ -31,8 +32,12 @@ public static class SecurityModuleExtensions
 
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<ITenantSettingsService, TenantSettingsService>();
+        services.AddScoped<ITenantSettingsContract, TenantSettingsService>();
         services.AddScoped<IUserLookupContract, SecurityUserLookupService>();
         services.AddScoped<ITenantQuotaContract, TenantQuotaService>();
+        services.AddScoped<ITenantDirectoryContract, SecurityTenantDirectoryService>();
+        services.AddTransient<IBackgroundJob, ExpiredRefreshTokenCleanupJob>();
 
         return services;
     }

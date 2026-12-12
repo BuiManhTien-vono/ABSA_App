@@ -119,7 +119,7 @@ public class ReadReview : ITenantEntity
 {
     public Guid Id { get; set; }
     public Guid TenantId { get; set; } = TenantConstants.DefaultTenantId;
-    public Guid StoreId { get; set; }
+    public Guid? StoreId { get; set; }
     public Guid? ProductId { get; set; }
     public Guid? CustomerId { get; set; }
     public byte Rating { get; set; }

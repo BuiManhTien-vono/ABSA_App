@@ -55,3 +55,10 @@ Thumbs.db
 
 # Quantized ONNX binaries generated locally (exceeds GitHub 100MB limit)
 *.int8.onnx
+
+# Test coverage & Playwright reports
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+playwright-report/
+test-results/

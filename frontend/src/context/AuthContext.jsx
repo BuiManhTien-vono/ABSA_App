@@ -4,7 +4,12 @@ import apiClient from '../services/apiClient';
 import { AuthContext } from './auth';
 
 function loadStoredUser() {
-  for (const storage of [localStorage, sessionStorage]) {
+  const storages =
+    sessionStorage.getItem('absa_token') && !localStorage.getItem('absa_token')
+      ? [sessionStorage, localStorage]
+      : [localStorage, sessionStorage];
+
+  for (const storage of storages) {
     const saved = storage.getItem('absa_user');
     if (!saved) continue;
     try {
@@ -14,6 +19,32 @@ function loadStoredUser() {
     }
   }
   return null;
+}
+
+function normalizeProfile(prev, profile) {
+  const merged = { ...(prev || {}), ...profile };
+  const fullName = profile.fullName ?? profile.full_name ?? prev?.fullName ?? prev?.full_name;
+  const phoneNumber = profile.phoneNumber ?? profile.phone_number ?? prev?.phoneNumber ?? prev?.phone_number;
+  const tenantId = profile.tenantId ?? profile.tenant_id ?? prev?.tenantId ?? prev?.tenant_id;
+  const isActive = profile.is_active ?? profile.isActive ?? prev?.is_active ?? prev?.isActive;
+
+  if (fullName !== undefined) {
+    merged.fullName = fullName;
+    merged.full_name = fullName;
+  }
+  if (phoneNumber !== undefined) {
+    merged.phoneNumber = phoneNumber;
+    merged.phone_number = phoneNumber;
+  }
+  if (tenantId !== undefined) {
+    merged.tenantId = tenantId;
+    merged.tenant_id = tenantId;
+  }
+  if (isActive !== undefined) {
+    merged.isActive = isActive;
+    merged.is_active = isActive;
+  }
+  return merged;
 }
 
 export function AuthProvider({ children }) {
@@ -80,9 +111,66 @@ export function AuthProvider({ children }) {
       storage.removeItem('absa_refresh_token');
       storage.removeItem('absa_user');
     }
+    localStorage.removeItem('absa_notifications_data');
+    localStorage.removeItem('absa_notifications_unread_count');
     setUser(null);
     setReady(true);
   };
+
+  const redirectToLogin = () => {
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+      window.history.replaceState({}, '', '/login');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  };
+
+  // P1-FE-02: Đồng bộ lại profile & trạng thái IsActive từ GET /api/v1/auth/me khi khởi động app
+  useEffect(() => {
+    const token = localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+    if (!token) return;
+
+    let cancelled = false;
+    apiClient
+      .get('/api/v1/auth/me')
+      .then((profile) => {
+        if (cancelled || !profile || typeof profile !== 'object' || Array.isArray(profile)) return;
+        const hasIdentityFields = Boolean(
+          profile.email || profile.role || profile.is_active !== undefined || profile.isActive !== undefined
+        );
+        if (!hasIdentityFields) return;
+
+        const isActive = profile.is_active ?? profile.isActive;
+        if (isActive === false) {
+          clearAuth();
+          redirectToLogin();
+          return;
+        }
+
+        const useLocal = Boolean(localStorage.getItem('absa_token'));
+        const activeStorage = useLocal ? localStorage : sessionStorage;
+        const otherStorage = useLocal ? sessionStorage : localStorage;
+        otherStorage.removeItem('absa_user');
+
+        setUser((prev) => {
+          const nextUser = normalizeProfile(prev, profile);
+          activeStorage.setItem('absa_user', JSON.stringify(nextUser));
+          return nextUser;
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const status = err?.status;
+        const remainingToken = localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token');
+        if (!remainingToken || status === 401 || status === 403 || status === 404) {
+          clearAuth();
+          redirectToLogin();
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // POST /api/v1/auth/login
   const login = async (email, password, rememberMe = true) => {

@@ -83,6 +83,8 @@ services:
         condition: service_healthy
       db-init:
         condition: service_completed_successfully
+      inference-worker:
+        condition: service_started
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=HigenAbsaDb;User Id=sa;Password=${MSSQL_SA_PASSWORD:-HigenAbsa@2026!};TrustServerCertificate=True;MultipleActiveResultSets=true;
@@ -108,6 +110,18 @@ services:
       - LlmReply__ApiKey=${LLM_REPLY_API_KEY:-}
       - LlmReply__Model=${LLM_REPLY_MODEL:-gemini-2.0-flash}
       - LlmReply__BaseUrl=${LLM_REPLY_BASE_URL:-}
+      - Smtp__Host=${SMTP_HOST:-}
+      - Smtp__Port=${SMTP_PORT:-587}
+      - Smtp__Username=${SMTP_USERNAME:-}
+      - Smtp__Password=${SMTP_PASSWORD:-}
+      - Smtp__FromEmail=${SMTP_FROM_EMAIL:-noreply@higen-absa.local}
+      - Smtp__FromName=${SMTP_FROM_NAME:-HIGEN-ABSA BI}
+      - Smtp__UseSsl=${SMTP_USE_SSL:-true}
+      - Reporting__WeeklyDigest__Enabled=${WEEKLY_DIGEST_ENABLED:-false}
+      - Reporting__WeeklyDigest__DayOfWeek=${WEEKLY_DIGEST_DAY_OF_WEEK:-Monday}
+      - Reporting__WeeklyDigest__Hour=${WEEKLY_DIGEST_HOUR:-8}
+      - Reporting__WeeklyDigest__Minute=${WEEKLY_DIGEST_MINUTE:-0}
+      - Reporting__WeeklyDigest__RecipientEmails__0=${WEEKLY_DIGEST_RECIPIENT_0:-}
     volumes:
       - ./ai-service/models/visobert_absa_v8:/app/models:ro
       - dataprotection_keys:/home/app/.aspnet/DataProtection-Keys
@@ -144,6 +158,18 @@ services:
       - LlmReply__ApiKey=${LLM_REPLY_API_KEY:-}
       - LlmReply__Model=${LLM_REPLY_MODEL:-gemini-2.0-flash}
       - LlmReply__BaseUrl=${LLM_REPLY_BASE_URL:-}
+      - Smtp__Host=${SMTP_HOST:-}
+      - Smtp__Port=${SMTP_PORT:-587}
+      - Smtp__Username=${SMTP_USERNAME:-}
+      - Smtp__Password=${SMTP_PASSWORD:-}
+      - Smtp__FromEmail=${SMTP_FROM_EMAIL:-noreply@higen-absa.local}
+      - Smtp__FromName=${SMTP_FROM_NAME:-HIGEN-ABSA BI}
+      - Smtp__UseSsl=${SMTP_USE_SSL:-true}
+      - Reporting__WeeklyDigest__Enabled=${WEEKLY_DIGEST_ENABLED:-false}
+      - Reporting__WeeklyDigest__DayOfWeek=${WEEKLY_DIGEST_DAY_OF_WEEK:-Monday}
+      - Reporting__WeeklyDigest__Hour=${WEEKLY_DIGEST_HOUR:-8}
+      - Reporting__WeeklyDigest__Minute=${WEEKLY_DIGEST_MINUTE:-0}
+      - Reporting__WeeklyDigest__RecipientEmails__0=${WEEKLY_DIGEST_RECIPIENT_0:-}
     volumes:
       - ./ai-service/models/visobert_absa_v8:/app/models:ro
       - dataprotection_keys:/home/app/.aspnet/DataProtection-Keys

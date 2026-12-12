@@ -1,5 +1,5 @@
 // src/pages/OverviewPage.jsx - HIGEN-ABSA 2.0 Aspect Intelligence Studio
-import { useEffect, useState } from 'react';
+import { useContext, useState } from 'react';
 import {
   CartesianGrid,
   Cell,
@@ -27,7 +27,6 @@ import {
   FileText,
   Sparkles,
   Search,
-  Filter,
   Trash2,
   Database,
 } from 'lucide-react';
@@ -38,7 +37,8 @@ import ExcelUploadModal from '../components/ExcelUploadModal';
 import AspectMatrix from '../components/AspectMatrix';
 import AiInsightCard from '../components/AiInsightCard';
 import KeywordCloudWidget from '../components/KeywordCloudWidget';
-import { getAspectLabel } from '../utils/aspectMapper';
+import { AuthContext } from '../context/auth';
+import { useAppQuery, useAppQueryClient, useAppMutation } from '../lib/queryClient';
 import './OverviewPage.css';
 
 const PLATFORM_COLORS = {
@@ -70,110 +70,103 @@ function TrendTooltip({ active, payload, label }) {
 }
 
 export default function OverviewPage() {
+  const queryClient = useAppQueryClient();
+  const user = useContext(AuthContext)?.user;
+  const canExport = user?.role !== 'CSKH_STAFF';
   const [isPaused, setIsPaused] = useState(false);
-  const [kpi, setKpi] = useState(null);
-  const [trendData, setTrendData] = useState([]);
-  const [platformData, setPlatformData] = useState([]);
-  const [spikes, setSpikes] = useState([]);
-  const [recentReviews, setRecentReviews] = useState([]);
-  const [excelAspects, setExcelAspects] = useState([]);
+  const [excelAspectsOverride, setExcelAspectsOverride] = useState(null);
   const [selectedAspect, setSelectedAspect] = useState(null);
   const [searchKeyword, setSearchKeyword] = useState('');
   const [sentimentFilter, setSentimentFilter] = useState('ALL');
-  const [storesList, setStoresList] = useState([]);
   const [selectedStoreId, setSelectedStoreId] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [exportFrom, setExportFrom] = useState('');
+  const [exportTo, setExportTo] = useState('');
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
 
-  const fetchStores = async () => {
-    try {
-      const res = await storeService.getStores({ pageSize: 50 });
-      setStoresList(res?.items || res || []);
-    } catch (e) {
-      console.error('Failed to fetch stores:', e);
-    }
-  };
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 50 }),
+  });
+  const storesList = storesQuery.data?.items || (Array.isArray(storesQuery.data) ? storesQuery.data : []);
 
-  const loadDashboardData = async (storeId = selectedStoreId) => {
-    try {
-      setLoading(true);
+  const dashboardQuery = useAppQuery({
+    queryKey: ['dashboard', selectedStoreId || ''],
+    queryFn: async () => {
       const [kpiRes, trendRes, platformRes, spikesRes, recentRes, aspectRes] = await Promise.allSettled([
         dashboardService.getKpi(),
         dashboardService.getSentimentTrend({ groupBy: 'day' }),
         dashboardService.getPlatformDistribution(),
         dashboardService.getNegativeSpikes(7),
         dashboardService.getRecentReviews(25),
-        dashboardService.getAspectSummary(storeId || null),
+        dashboardService.getAspectSummary(selectedStoreId || null),
       ]);
 
-      if (kpiRes.status === 'fulfilled') setKpi(kpiRes.value);
-      if (trendRes.status === 'fulfilled') {
-        const formatted = (trendRes.value || []).map((t) => ({
-          date: t.date ? t.date.slice(5) : '',
-          positive: t.pos_count ?? t.posCount ?? 0,
-          neutral: t.neu_count ?? t.neuCount ?? 0,
-          negative: t.neg_count ?? t.negCount ?? 0,
-        }));
-        setTrendData(formatted);
-      }
+      return {
+        kpi: kpiRes.status === 'fulfilled' ? kpiRes.value : null,
+        trendData: trendRes.status === 'fulfilled'
+          ? (trendRes.value || []).map((t) => ({
+            date: t.date ? t.date.slice(5) : '',
+            positive: t.pos_count ?? t.posCount ?? 0,
+            neutral: t.neu_count ?? t.neuCount ?? 0,
+            negative: t.neg_count ?? t.negCount ?? 0,
+          }))
+          : [],
+        platformData: platformRes.status === 'fulfilled'
+          ? (platformRes.value || []).map((p) => ({
+            name: p.platform_name ?? p.platformName ?? p.platform_code ?? p.platformCode ?? 'Sàn TMĐT',
+            value: p.percentage ?? 0,
+            color: PLATFORM_COLORS[p.platform_code ?? p.platformCode] || '#8884d8',
+          }))
+          : [],
+        spikes: spikesRes.status === 'fulfilled'
+          ? (spikesRes.value || []).map((s) => ({
+            productId: s.product_id ?? s.productId,
+            productName: s.product_name ?? s.productName ?? 'Sản phẩm',
+            storeName: s.store_name ?? s.storeName ?? 'Store',
+            negCount: s.neg_count ?? s.negCount ?? 0,
+            negPercent: s.neg_percent ?? s.negPercent ?? 0,
+          }))
+          : [],
+        recentReviews: recentRes.status === 'fulfilled'
+          ? (recentRes.value || []).map((r) => ({
+            id: r.id,
+            commentText: r.comment_text ?? r.commentText ?? '',
+            rating: r.rating ?? 5,
+            overallSentiment: r.overall_sentiment ?? r.overallSentiment ?? 'POS',
+            customerName: r.customer_name ?? r.customerName ?? 'Khách hàng',
+            productName: r.product_name ?? r.productName ?? 'Sản phẩm',
+            storeName: r.store_name ?? r.storeName ?? 'Sàn TMĐT',
+            reviewCreatedAt: r.review_created_at ?? r.reviewCreatedAt,
+          }))
+          : [],
+        aspects: aspectRes.status === 'fulfilled' ? (aspectRes.value || []) : [],
+      };
+    },
+  });
 
-      if (platformRes.status === 'fulfilled') {
-        const formatted = (platformRes.value || []).map((p) => ({
-          name: p.platform_name ?? p.platformName ?? p.platform_code ?? p.platformCode ?? 'Sàn TMĐT',
-          value: p.percentage ?? 0,
-          color: PLATFORM_COLORS[p.platform_code ?? p.platformCode] || '#8884d8',
-        }));
-        setPlatformData(formatted);
-      }
+  const loading = dashboardQuery.isLoading;
+  const kpi = dashboardQuery.data?.kpi ?? null;
+  const trendData = dashboardQuery.data?.trendData ?? [];
+  const platformData = dashboardQuery.data?.platformData ?? [];
+  const spikes = dashboardQuery.data?.spikes ?? [];
+  const recentReviews = dashboardQuery.data?.recentReviews ?? [];
+  const excelAspects = excelAspectsOverride ?? dashboardQuery.data?.aspects ?? [];
 
-      if (spikesRes.status === 'fulfilled') {
-        const formattedSpikes = (spikesRes.value || []).map((s) => ({
-          productId: s.product_id ?? s.productId,
-          productName: s.product_name ?? s.productName ?? 'Sản phẩm',
-          storeName: s.store_name ?? s.storeName ?? 'Store',
-          negCount: s.neg_count ?? s.negCount ?? 0,
-          negPercent: s.neg_percent ?? s.negPercent ?? 0,
-        }));
-        setSpikes(formattedSpikes);
-      }
-
-      if (recentRes.status === 'fulfilled') {
-        const formattedRecent = (recentRes.value || []).map((r) => ({
-          id: r.id,
-          commentText: r.comment_text ?? r.commentText ?? '',
-          rating: r.rating ?? 5,
-          overallSentiment: r.overall_sentiment ?? r.overallSentiment ?? 'POS',
-          customerName: r.customer_name ?? r.customerName ?? 'Khách hàng',
-          productName: r.product_name ?? r.productName ?? 'Sản phẩm',
-          storeName: r.store_name ?? r.storeName ?? 'Sàn TMĐT',
-          reviewCreatedAt: r.review_created_at ?? r.reviewCreatedAt,
-        }));
-        setRecentReviews(formattedRecent);
-      }
-
-      if (aspectRes.status === 'fulfilled') {
-        setExcelAspects(aspectRes.value || []);
-      }
-    } catch (err) {
-      console.error('Failed to load dashboard data:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchStores();
-    loadDashboardData();
-  }, []);
+  const deleteStoreMutation = useAppMutation({
+    mutationFn: (storeId) => storeService.deleteStore(storeId),
+    onSuccess: () => {
+      setSelectedStoreId('');
+      setExcelAspectsOverride(null);
+      queryClient.invalidateQueries({ queryKey: ['stores'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
 
   const handleDeleteStore = async (storeId) => {
     if (!storeId) return;
     if (!window.confirm('Bạn có chắc chắn muốn xóa tập dữ liệu / file Excel này cùng toàn bộ đánh giá liên quan?')) return;
     try {
-      await storeService.deleteStore(storeId);
-      setSelectedStoreId('');
-      fetchStores();
-      loadDashboardData('');
+      await deleteStoreMutation.mutateAsync(storeId);
     } catch (err) {
       alert('Không thể xóa tập dữ liệu: ' + err.message);
     }
@@ -258,25 +251,37 @@ export default function OverviewPage() {
             Phân tích File Excel Đánh giá
           </button>
 
-          <button
-            className="overview-hero-excel-btn"
-            type="button"
-            style={{ background: '#0f766e', borderColor: '#0d9488' }}
-            onClick={() => reportService.downloadExport('xlsx', { storeId: selectedStoreId || undefined }).catch((err) => alert(err.message))}
-          >
-            <Download size={15} />
-            Xuất Excel BI
-          </button>
+          {canExport && (
+            <>
+              <button
+                className="overview-hero-excel-btn"
+                type="button"
+                style={{ background: '#0f766e', borderColor: '#0d9488' }}
+                onClick={() => reportService.downloadExport('xlsx', {
+                  storeId: selectedStoreId || undefined,
+                  from: exportFrom || undefined,
+                  to: exportTo || undefined,
+                }).catch((err) => alert(err.message))}
+              >
+                <Download size={15} />
+                Xuất Excel BI
+              </button>
 
-          <button
-            className="overview-hero-excel-btn"
-            type="button"
-            style={{ background: '#b91c1c', borderColor: '#dc2626' }}
-            onClick={() => reportService.downloadExport('pdf', { storeId: selectedStoreId || undefined }).catch((err) => alert(err.message))}
-          >
-            <FileText size={15} />
-            Xuất PDF
-          </button>
+              <button
+                className="overview-hero-excel-btn"
+                type="button"
+                style={{ background: '#b91c1c', borderColor: '#dc2626' }}
+                onClick={() => reportService.downloadExport('pdf', {
+                  storeId: selectedStoreId || undefined,
+                  from: exportFrom || undefined,
+                  to: exportTo || undefined,
+                }).catch((err) => alert(err.message))}
+              >
+                <FileText size={15} />
+                Xuất PDF
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -302,7 +307,7 @@ export default function OverviewPage() {
             onChange={(e) => {
               const val = e.target.value;
               setSelectedStoreId(val);
-              loadDashboardData(val);
+              setExcelAspectsOverride(null);
             }}
             style={{
               padding: '6px 12px',
@@ -322,6 +327,27 @@ export default function OverviewPage() {
               </option>
             ))}
           </select>
+
+          {canExport && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginLeft: 8 }}>
+              <CalendarDays size={15} className="text-slate-500" />
+              <input
+                type="date"
+                aria-label="Từ ngày xuất báo cáo"
+                value={exportFrom}
+                onChange={(e) => setExportFrom(e.target.value)}
+                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+              />
+              <span style={{ fontSize: '0.8rem', color: '#64748b' }}>đến</span>
+              <input
+                type="date"
+                aria-label="Đến ngày xuất báo cáo"
+                value={exportTo}
+                onChange={(e) => setExportTo(e.target.value)}
+                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+              />
+            </div>
+          )}
         </div>
 
         {selectedStoreId && (
@@ -602,9 +628,13 @@ export default function OverviewPage() {
         onClose={() => setIsExcelModalOpen(false)}
         onSuccess={(result) => {
           if (result) {
-            setExcelAspects(result.top_aspects || result.topAspects || []);
+            setExcelAspectsOverride(result.top_aspects || result.topAspects || null);
           }
-          loadDashboardData();
+          queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['stores'] });
+          queryClient.invalidateQueries({ queryKey: ['reviews'] });
+          queryClient.invalidateQueries({ queryKey: ['products'] });
+          queryClient.invalidateQueries({ queryKey: ['tickets'] });
         }}
       />
     </div>

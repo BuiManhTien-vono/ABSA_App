@@ -63,8 +63,15 @@ public sealed class OutboxRelayWorker(
                 using var scope = scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<OutboxDbContext>();
                 var msg = await db.OutboxMessages.FirstOrDefaultAsync(m => m.Id == messageId, cancellationToken);
-                if (msg == null || msg.ProcessedOnUtc != null || msg.IsDeadLettered)
+                var checkNow = DateTimeOffset.UtcNow;
+                if (msg == null
+                    || msg.ProcessedOnUtc != null
+                    || msg.IsDeadLettered
+                    || msg.LockedBy != _workerId
+                    || (msg.LockedUntilUtc.HasValue && msg.LockedUntilUtc.Value < checkNow))
+                {
                     continue;
+                }
 
                 try
                 {

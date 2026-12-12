@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Application.DTOs;
 using HigenAbsa.Modules.Inference.Application.Services;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Modules.Inference.Endpoints;
 
@@ -19,7 +20,8 @@ public class InferenceController(
     IInferenceService service,
     IServiceScopeFactory scopeFactory,
     ILogger<InferenceController> logger,
-    IPredictionPersistenceQueue? persistenceQueue = null) : ControllerBase
+    IPredictionPersistenceQueue? persistenceQueue = null,
+    ITenantProvider? tenantProvider = null) : ControllerBase
 {
     private readonly IServiceScopeFactory _scopeFactory = scopeFactory;
 
@@ -216,11 +218,15 @@ public class InferenceController(
     [HttpPost("/api/v1/inference/upload-excel")]
     [EnableRateLimiting("excel")]
     [ProducesResponseType(typeof(ExcelAnalysisResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ExcelBatchJobStatusDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UploadExcelReviewFile(
         IFormFile file,
         [FromQuery] bool saveToDb = true,
-        [FromServices] IExcelAnalysisService excelService = null!)
+        [FromQuery] Guid? storeId = null,
+        [FromQuery] bool async = false,
+        [FromServices] IExcelAnalysisService excelService = null!,
+        CancellationToken ct = default)
     {
         if (file == null || file.Length == 0)
         {
@@ -236,8 +242,18 @@ public class InferenceController(
         try
         {
             using var stream = file.OpenReadStream();
-            var result = await excelService.ProcessExcelStreamAsync(stream, file.FileName, saveToDb);
+            if (async)
+            {
+                var queued = await excelService.EnqueueExcelStreamAsync(stream, file.FileName, storeId, ct);
+                return Accepted(queued);
+            }
+
+            var result = await excelService.ProcessExcelStreamAsync(stream, file.FileName, saveToDb, storeId);
             return Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { detail = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -248,6 +264,28 @@ public class InferenceController(
             logger.LogError(ex, "Failed to process Excel upload: {FileName}", file.FileName);
             return StatusCode(500, new { detail = "Đã xảy ra lỗi khi xử lý file Excel." });
         }
+    }
+
+    [HttpGet("/api/v1/inference/jobs/{batchId:guid}")]
+    [ProducesResponseType(typeof(ExcelBatchJobStatusDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetExcelBatchJobStatus(
+        Guid batchId,
+        [FromServices] IExcelAnalysisService excelService,
+        CancellationToken ct = default)
+    {
+        var status = await excelService.GetBatchJobStatusAsync(batchId, ct);
+        if (status == null)
+            return NotFound(new { detail = $"Batch job '{batchId}' not found." });
+        return Ok(status);
+    }
+
+    [HttpGet("/api/v1/inference/excel-template")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadExcelTemplate([FromServices] IExcelAnalysisService excelService)
+    {
+        var bytes = excelService.GenerateSampleTemplateBytes();
+        return File(bytes, "text/csv; charset=utf-8", "higen_absa_reviews_template.csv");
     }
 
     /// <summary>
@@ -291,7 +329,7 @@ public class InferenceController(
     /// Xuất dữ liệu nhãn đã hiệu đính ra định dạng JSONL dùng trực tiếp cho script huấn luyện ViSoBERT v9.
     /// </summary>
     [HttpGet("/api/v1/inference/feedback/export-jsonl")]
-    [Authorize(Roles = "ADMIN")]
+    [Authorize(Roles = "ADMIN,SUPER_ADMIN")]
     public async Task<IActionResult> ExportLabelFeedbackJsonl(
         [FromServices] ILabelFeedbackService feedbackService,
         [FromQuery] bool onlyUnexported = false,
@@ -321,7 +359,11 @@ public class InferenceController(
     {
         if (persistenceQueue != null)
         {
-            if (!persistenceQueue.TryEnqueue(prediction))
+            var tenantId = tenantProvider?.CurrentTenantId
+                ?? HttpContext?.RequestServices.GetService<ITenantProvider>()?.CurrentTenantId
+                ?? AmbientTenantContext.CurrentTenantId;
+
+            if (!persistenceQueue.TryEnqueue(prediction, tenantId))
             {
                 logger.LogWarning("Prediction persistence queue rejected item (full/closed).");
             }

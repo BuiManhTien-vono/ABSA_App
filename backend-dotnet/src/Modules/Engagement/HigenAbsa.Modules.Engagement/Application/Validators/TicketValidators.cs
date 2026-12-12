@@ -25,3 +25,20 @@ public sealed class ResolveTicketRequestValidator : AbstractValidator<ResolveTic
             .MaximumLength(4000);
     }
 }
+
+public sealed class CreateTicketRequestValidator : AbstractValidator<CreateTicketRequest>
+{
+    private static readonly string[] ValidPriorities = ["LOW", "MEDIUM", "HIGH", "URGENT"];
+
+    public CreateTicketRequestValidator()
+    {
+        RuleFor(x => x.ReviewId).NotEmpty();
+        RuleFor(x => x.Title).NotEmpty().MaximumLength(200);
+        When(x => !string.IsNullOrWhiteSpace(x.Priority), () =>
+        {
+            RuleFor(x => x.Priority!)
+                .Must(p => ValidPriorities.Contains(p.Trim().ToUpperInvariant()))
+                .WithMessage("Priority must be LOW, MEDIUM, HIGH, or URGENT.");
+        });
+    }
+}

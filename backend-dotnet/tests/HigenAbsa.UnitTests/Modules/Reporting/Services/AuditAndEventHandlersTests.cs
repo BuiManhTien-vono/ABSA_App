@@ -182,9 +182,9 @@ public class AuditAndEventHandlersTests
         var authAttr = Attribute.GetCustomAttribute(typeof(AuditLogController), typeof(AuthorizeAttribute)) as AuthorizeAttribute;
         var anonAttr = Attribute.GetCustomAttribute(typeof(AuditLogController), typeof(AllowAnonymousAttribute));
 
-        // 2 & 3. Act & Assert (Kiểm chứng): Bắt buộc Roles = "ADMIN" và không có [AllowAnonymous]
+        // 2 & 3. Act & Assert (Kiểm chứng): Bắt buộc Roles = "ADMIN,SUPER_ADMIN" và không có [AllowAnonymous]
         Assert.NotNull(authAttr);
-        Assert.Equal("ADMIN", authAttr.Roles);
+        Assert.Equal("ADMIN,SUPER_ADMIN", authAttr.Roles);
         Assert.Null(anonAttr);
     }
 }

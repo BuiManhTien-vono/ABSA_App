@@ -7,6 +7,7 @@ using HigenAbsa.Modules.Engagement.Application.Handlers;
 using HigenAbsa.Modules.Engagement.Application.Services;
 using HigenAbsa.Modules.Engagement.Infrastructure;
 using HigenAbsa.SharedKernel.Events;
+using HigenAbsa.SharedKernel.Jobs;
 
 namespace HigenAbsa.Modules.Engagement;
 
@@ -43,17 +44,33 @@ public static class EngagementModuleExtensions
         services.AddScoped<INegativeSpikeDetector, NegativeSpikeDetector>();
         services.AddScoped<IResponseService, ResponseService>();
         services.AddScoped<ITicketService, TicketService>();
-        services.AddHostedService<DelayedReplyDispatchWorker>();
+        services.AddTransient<IBackgroundJob, DelayedReplyDispatchJob>();
+        services.AddTransient<IDelayedReplyDispatcher, DelayedReplyDispatchJob>();
+        if (!configuration.GetValue("Jobs:Enabled", true))
+        {
+            services.AddHostedService<DelayedReplyDispatchWorker>();
+        }
         services.AddHostedService<TicketSlaEscalationWorker>();
 
         services.AddScoped<NegativeReviewDetectedEventHandler>();
+        services.AddScoped<AutomationRuleProcessor>();
         services.AddScoped<ReviewCreatedEventHandler>();
         services.AddScoped<EngagementReviewAnalyzedEventHandler>();
+        services.AddScoped<ReviewAnalyzedAutomationHandler>();
 
-        // Register Integration Event Handlers with the in-memory bus
+        // Register Integration Event Handlers with the event bus
         services.AddTransient<IIntegrationEventHandler<NegativeReviewDetectedIntegrationEvent>, NegativeReviewDetectedEventHandler>();
-        services.AddTransient<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
         services.AddTransient<IIntegrationEventHandler<ReviewAnalyzedIntegrationEvent>, EngagementReviewAnalyzedEventHandler>();
+
+        var disableLocalInference = configuration.GetValue<bool>("Messaging:DisableLocalInferenceConsumer");
+        if (disableLocalInference)
+        {
+            services.AddTransient<IIntegrationEventHandler<ReviewAnalyzedIntegrationEvent>, ReviewAnalyzedAutomationHandler>();
+        }
+        else
+        {
+            services.AddTransient<IIntegrationEventHandler<ReviewCreatedIntegrationEvent>, ReviewCreatedEventHandler>();
+        }
 
         services.AddControllers()
             .AddApplicationPart(typeof(EngagementModuleExtensions).Assembly);

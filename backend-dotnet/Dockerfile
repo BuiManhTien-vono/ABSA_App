@@ -26,12 +26,18 @@ RUN dotnet publish "HigenAbsa.WebApi.csproj" -c Release -o /app/publish /p:UseAp
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 
+# Cài font Unicode tiếng Việt phục vụ ClosedXML & QuestPDF trên Linux Docker
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app/publish .
 
 ENV ASPNETCORE_URLS=http://+:5058
 EXPOSE 5058
 
-# Chạy container với quyền non-root mặc định của .NET runtime image
+# Chạy container với quyền non-root mặc định của .NET runtime image (tạo sẵn thư mục DataProtection-Keys)
+RUN mkdir -p /home/app/.aspnet/DataProtection-Keys && chown -R $APP_UID:$APP_UID /home/app/.aspnet
 USER $APP_UID
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

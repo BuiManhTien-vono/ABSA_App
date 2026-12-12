@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using HigenAbsa.SharedKernel.Events;
+using HigenAbsa.SharedKernel.Tenancy;
 
 namespace HigenAbsa.Infrastructure.Events;
 
@@ -17,6 +18,10 @@ public sealed class InMemoryEventBus(
         where TEvent : class, IIntegrationEvent
     {
         ArgumentNullException.ThrowIfNull(integrationEvent);
+
+        using var tenantScope = integrationEvent.TenantId != TenantConstants.DefaultTenantId
+            ? AmbientTenantContext.Use(integrationEvent.TenantId)
+            : null;
 
         using var scope = scopeFactory.CreateScope();
         var handlers = scope.ServiceProvider.GetServices<IIntegrationEventHandler<TEvent>>();

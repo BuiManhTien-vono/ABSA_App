@@ -10,6 +10,7 @@ public class TicketListDto
     public byte ReviewRating { get; set; }
     public string? CustomerName { get; set; }
     public string? AssignedToName { get; set; }
+    public string? StoreName { get; set; }
     public string Priority { get; set; } = "MEDIUM";
     public string Status { get; set; } = "OPEN";
     public DateTimeOffset CreatedAt { get; set; }
@@ -28,7 +29,20 @@ public class TicketDetailDto : TicketListDto
     public string? CustomerInsight { get; set; }
     public string? SuggestedSellerResponse { get; set; }
     public string? ProductName { get; set; }
-    public string? StoreName { get; set; }
+}
+
+public class CreateTicketRequest
+{
+    [Required]
+    public Guid ReviewId { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Title { get; set; } = "";
+
+    public string? Description { get; set; }
+    public string? Priority { get; set; }
+    public string? CustomerName { get; set; }
+    public string? CustomerPhone { get; set; }
 }
 
 public class AssignTicketRequest
@@ -70,5 +84,24 @@ public class TicketAssigneeStats
     public int OpenCount { get; set; }
     public int InProgressCount { get; set; }
     public int ResolvedCount { get; set; }
+}
+
+public class TicketCommentDto
+{
+    public Guid Id { get; set; }
+    public Guid TicketId { get; set; }
+    public Guid AuthorUserId { get; set; }
+    public string AuthorName { get; set; } = "";
+    public string Content { get; set; } = "";
+    public bool IsInternal { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class CreateTicketCommentRequest
+{
+    [Required, MinLength(1), MaxLength(2000)]
+    public string Content { get; set; } = "";
+
+    public bool IsInternal { get; set; } = true;
 }
 

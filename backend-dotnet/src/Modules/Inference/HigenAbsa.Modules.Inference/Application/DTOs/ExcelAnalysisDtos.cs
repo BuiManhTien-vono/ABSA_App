@@ -91,3 +91,57 @@ public class AnalyzedReviewRowDto
     [JsonPropertyName("aspect_sentiments")]
     public List<AspectSentimentEntry> AspectSentiments { get; set; } = [];
 }
+
+public class ExcelBatchJobStatusDto
+{
+    [JsonPropertyName("batch_id")]
+    public Guid BatchId { get; set; }
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "PROCESSING";
+
+    [JsonPropertyName("file_name")]
+    public string FileName { get; set; } = "";
+
+    [JsonPropertyName("total_rows")]
+    public int TotalRows { get; set; }
+
+    [JsonPropertyName("processed_rows")]
+    public int ProcessedRows { get; set; }
+
+    [JsonPropertyName("positive_count")]
+    public int PositiveCount { get; set; }
+
+    [JsonPropertyName("neutral_count")]
+    public int NeutralCount { get; set; }
+
+    [JsonPropertyName("negative_count")]
+    public int NegativeCount { get; set; }
+
+    [JsonPropertyName("positive_percentage")]
+    public float PositivePercentage { get; set; }
+
+    [JsonPropertyName("neutral_percentage")]
+    public float NeutralPercentage { get; set; }
+
+    [JsonPropertyName("negative_percentage")]
+    public float NegativePercentage { get; set; }
+
+    [JsonPropertyName("store_id")]
+    public Guid? StoreId { get; set; }
+
+    [JsonPropertyName("store_name")]
+    public string? StoreName { get; set; }
+
+    [JsonPropertyName("top_aspects")]
+    public List<AspectSummaryDto> TopAspects { get; set; } = [];
+
+    [JsonPropertyName("reviews")]
+    public List<AnalyzedReviewRowDto> Reviews { get; set; } = [];
+
+    [JsonPropertyName("created_at")]
+    public DateTimeOffset CreatedAt { get; set; }
+
+    [JsonPropertyName("completed_at")]
+    public DateTimeOffset? CompletedAt { get; set; }
+}

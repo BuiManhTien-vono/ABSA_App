@@ -9,7 +9,7 @@ public static partial class TemplateRenderer
 {
     public const int MaxPlatformReplyLength = 500;
 
-    [GeneratedRegex(@"\{\{?\s*([a-zA-Z0-9_]+)\s*\}?\}", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\{\{?\s*([a-zA-Z0-9_.-]+)\s*\}?\}", RegexOptions.Compiled)]
     private static partial Regex PlaceholderRegex();
 
     [GeneratedRegex(@"\s{2,}", RegexOptions.Compiled)]
@@ -59,6 +59,15 @@ public static partial class TemplateRenderer
 
         rendered = MultiSpaceRegex().Replace(rendered, " ").Trim();
         return TruncateToWordBoundary(rendered, MaxPlatformReplyLength);
+    }
+
+    public static string StripUnresolvedPlaceholders(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        var stripped = PlaceholderRegex().Replace(text, string.Empty);
+        return MultiSpaceRegex().Replace(stripped, " ").Trim();
     }
 
     public static string TruncateToWordBoundary(string text, int maxLength = MaxPlatformReplyLength)

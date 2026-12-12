@@ -70,8 +70,7 @@ public class ProductService(CoreSyncDbContext db, IInferenceLookupContract infer
 
         if (product == null) return null;
 
-        var reviews = await db.Reviews.Where(r => r.ProductId == id).ToListAsync();
-        double avgRating = reviews.Count > 0 ? reviews.Average(r => (double)r.Rating) : 0;
+        var stats = await GetRatingStatsAsync(id);
 
         return new ProductDetailDto
         {
@@ -86,12 +85,35 @@ public class ProductService(CoreSyncDbContext db, IInferenceLookupContract infer
             ProductUrl = product.ProductUrl,
             CategoryName = product.CategoryName,
             CreatedAt = product.CreatedAt,
-            ReviewCount = reviews.Count,
-            AverageRating = Math.Round(avgRating, 1),
-            PosCount = reviews.Count(r => r.Rating >= 4),
-            NeuCount = reviews.Count(r => r.Rating == 3),
-            NegCount = reviews.Count(r => r.Rating <= 2)
+            ReviewCount = stats.Total,
+            AverageRating = Math.Round(stats.Average, 1),
+            PosCount = stats.Pos,
+            NeuCount = stats.Neu,
+            NegCount = stats.Neg
         };
+    }
+
+    private sealed record RatingStats(int Total, double Average, int Pos, int Neu, int Neg);
+
+    /// <summary>P1-BE-03: Tính thống kê rating ngay trong SQL (GROUP BY) thay vì tải toàn bộ review lên RAM.</summary>
+    private async Task<RatingStats> GetRatingStatsAsync(Guid productId)
+    {
+        var row = await db.Reviews
+            .Where(r => r.ProductId == productId)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Total = g.Count(),
+                Average = g.Average(r => (double)r.Rating),
+                Pos = g.Count(r => r.Rating >= 4),
+                Neu = g.Count(r => r.Rating == 3),
+                Neg = g.Count(r => r.Rating <= 2)
+            })
+            .FirstOrDefaultAsync();
+
+        return row == null
+            ? new RatingStats(0, 0, 0, 0, 0)
+            : new RatingStats(row.Total, row.Average, row.Pos, row.Neu, row.Neg);
     }
 
     public async Task<PagedResult<ReviewListDto>> GetProductReviewsAsync(
@@ -107,6 +129,14 @@ public class ProductService(CoreSyncDbContext db, IInferenceLookupContract infer
         if (rating.HasValue)
             query = query.Where(r => r.Rating == rating.Value);
 
+        // Lọc sentiment TRƯỚC khi đếm/phân trang để totalCount và số phần tử mỗi trang luôn chính xác.
+        if (!string.IsNullOrWhiteSpace(sentiment))
+        {
+            var candidateIds = await query.Select(r => r.Id).ToListAsync();
+            var matchingIds = await inferenceLookup.GetReviewIdsBySentimentAsync(sentiment, false, candidateIds);
+            query = query.Where(r => matchingIds.Contains(r.Id));
+        }
+
         int totalCount = await query.CountAsync();
         var reviews = await query
             .OrderByDescending(r => r.ReviewCreatedAt)
@@ -114,12 +144,13 @@ public class ProductService(CoreSyncDbContext db, IInferenceLookupContract infer
             .Take(pageSize)
             .ToListAsync();
 
-        var dtoList = new List<ReviewListDto>();
+        // 1 câu truy vấn batch (WHERE ReviewId IN (...)) thay vì N câu lặp.
+        var analysesById = await inferenceLookup.GetAnalysesByReviewIdsAsync(reviews.Select(r => r.Id));
+
+        var dtoList = new List<ReviewListDto>(reviews.Count);
         foreach (var r in reviews)
         {
-            var analysis = await inferenceLookup.GetAnalysisByReviewIdAsync(r.Id);
-            if (!string.IsNullOrWhiteSpace(sentiment) && analysis?.OverallSentiment != sentiment.ToUpper())
-                continue;
+            analysesById.TryGetValue(r.Id, out var analysis);
 
             dtoList.Add(new ReviewListDto
             {
@@ -145,13 +176,13 @@ public class ProductService(CoreSyncDbContext db, IInferenceLookupContract infer
         var product = await db.Products.FindAsync(productId);
         if (product == null) return null;
 
-        var reviews = await db.Reviews.Where(r => r.ProductId == productId).ToListAsync();
-        int total = reviews.Count;
-        double avgRating = total > 0 ? reviews.Average(r => (double)r.Rating) : 0;
+        var stats = await GetRatingStatsAsync(productId);
+        int total = stats.Total;
+        double avgRating = stats.Average;
 
-        int pos = reviews.Count(r => r.Rating >= 4);
-        int neu = reviews.Count(r => r.Rating == 3);
-        int neg = reviews.Count(r => r.Rating <= 2);
+        int pos = stats.Pos;
+        int neu = stats.Neu;
+        int neg = stats.Neg;
 
         return new ProductSentimentSummaryDto
         {

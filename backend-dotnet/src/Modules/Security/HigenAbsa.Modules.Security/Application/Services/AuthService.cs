@@ -20,6 +20,7 @@ public interface IAuthService
     Task<AuthResponse> LoginAsync(LoginRequest request, string ipAddress);
     Task<AuthResponse> RefreshTokenAsync(string refreshToken, string ipAddress);
     Task<bool> LogoutAsync(string refreshToken, string ipAddress);
+    Task<int> LogoutByUserIdAsync(Guid userId, string ipAddress);
     Task<UserProfileDto?> GetProfileAsync(Guid userId);
 
     Task<PagedResult<UserListDto>> GetUsersAsync(int page, int pageSize, string? role, string? search);
@@ -29,6 +30,8 @@ public interface IAuthService
     Task<bool> DeleteUserAsync(Guid id);
 
     Task<bool> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword);
+    Task<List<ActiveSessionDto>> GetActiveSessionsAsync(Guid userId, string? currentRefreshToken = null);
+    Task<bool> RevokeSessionAsync(Guid userId, Guid sessionId, string ipAddress);
 }
 
 public class AuthService : IAuthService
@@ -171,7 +174,10 @@ public class AuthService : IAuthService
         await _dbContext.SaveChangesAsync();
 
         await _eventBus.PublishAsync(new UserAuditIntegrationEvent(
-            user.Id, "LOGIN", "SystemUser", user.Id.ToString(), $"User logged in: {user.Email}", ipAddress));
+            user.Id, "LOGIN", "SystemUser", user.Id.ToString(), $"User logged in: {user.Email}", ipAddress)
+        {
+            TenantId = user.TenantId
+        });
 
         return new AuthResponse
         {
@@ -261,6 +267,28 @@ public class AuthService : IAuthService
         return true;
     }
 
+    public async Task<int> LogoutByUserIdAsync(Guid userId, string ipAddress)
+    {
+        var activeTokens = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
+            .Where(r => r.UserId == userId && !r.IsRevoked)
+            .ToListAsync();
+
+        if (activeTokens.Count == 0)
+            return 0;
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var token in activeTokens)
+        {
+            token.IsRevoked = true;
+            token.RevokedAt = now;
+            token.RevokedByIp = ipAddress;
+        }
+
+        await _dbContext.SaveChangesAsync();
+        return activeTokens.Count;
+    }
+
     public async Task<UserProfileDto?> GetProfileAsync(Guid userId)
     {
         var user = await _dbContext.SystemUsers.FindAsync(userId);
@@ -316,6 +344,10 @@ public class AuthService : IAuthService
         if (string.IsNullOrWhiteSpace(request.Role) || !allowedRoles.Contains(request.Role.Trim()))
             throw new ArgumentException($"Invalid role '{request.Role}'. Allowed roles: SUPER_ADMIN, ADMIN, CSKH_STAFF, STORE_MANAGER.");
 
+        var normalizedRole = request.Role.Trim().ToUpperInvariant();
+        if (normalizedRole == "SUPER_ADMIN" && _tenantProvider?.IsSuperAdmin != true)
+            throw new TenantAccessDeniedException("Only SUPER_ADMIN can grant SUPER_ADMIN role.");
+
         var normalizedEmail = (request.Email ?? "").Trim().ToLower();
         var exists = await _dbContext.SystemUsers.IgnoreQueryFilters().AnyAsync(u => u.Email.ToLower() == normalizedEmail);
         if (exists) throw new InvalidOperationException("Email address is already in use.");
@@ -346,6 +378,15 @@ public class AuthService : IAuthService
     {
         var user = await _dbContext.SystemUsers.FindAsync(id);
         if (user == null) return null;
+
+        if (_tenantProvider?.IsSuperAdmin != true)
+        {
+            if (string.Equals(user.Role, "SUPER_ADMIN", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(request.Role?.Trim(), "SUPER_ADMIN", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new TenantAccessDeniedException("Only SUPER_ADMIN can grant or modify SUPER_ADMIN role.");
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(request.FullName)) user.FullName = request.FullName.Trim();
         if (request.PhoneNumber != null) user.PhoneNumber = request.PhoneNumber.Trim();
@@ -384,6 +425,40 @@ public class AuthService : IAuthService
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
         user.MarkUpdated();
+        await _dbContext.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<List<ActiveSessionDto>> GetActiveSessionsAsync(Guid userId, string? currentRefreshToken = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var tokens = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(t => t.UserId == userId && !t.IsRevoked && t.ExpiresAt > now)
+            .OrderByDescending(t => t.CreatedAt)
+            .ToListAsync();
+
+        return tokens.Select(t => new ActiveSessionDto
+        {
+            Id = t.Id,
+            CreatedByIp = t.CreatedByIp,
+            CreatedAt = t.CreatedAt,
+            ExpiresAt = t.ExpiresAt,
+            IsCurrent = !string.IsNullOrWhiteSpace(currentRefreshToken) && t.Token == currentRefreshToken
+        }).ToList();
+    }
+
+    public async Task<bool> RevokeSessionAsync(Guid userId, Guid sessionId, string ipAddress)
+    {
+        var token = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.Id == sessionId && t.UserId == userId && !t.IsRevoked);
+        if (token == null) return false;
+
+        token.IsRevoked = true;
+        token.RevokedAt = DateTimeOffset.UtcNow;
+        token.RevokedByIp = ipAddress;
         await _dbContext.SaveChangesAsync();
         return true;
     }

@@ -71,12 +71,14 @@ public sealed record ReviewContractDto(
     DateTimeOffset ReviewCreatedAt,
     string Status,
     string? CustomerName = null,
-    string? ProductName = null);
+    string? ProductName = null,
+    string? StoreName = null);
 
 public interface IReviewLookupContract
 {
     Task<ReviewContractDto?> GetByIdAsync(Guid reviewId, CancellationToken cancellationToken = default);
     Task<int> GetCountByDateRangeAsync(DateTime? from, DateTime? to, CancellationToken cancellationToken = default);
+    Task MarkReviewRepliedAsync(Guid reviewId, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     /// <summary>
     /// P2-OPT-01: Tra cứu danh sách Review bằng 1 câu WHERE Id IN (...) duy nhất.
@@ -91,6 +93,41 @@ public interface IReviewLookupContract
             if (review != null) result[id] = review;
         }
         return result;
+    }
+}
+
+public sealed record IngestReviewRequest(
+    Guid? StoreId,
+    string? StoreName,
+    int Rating,
+    string CommentText,
+    string? CustomerName = null,
+    string? ProductName = null,
+    string? PlatformReviewId = null,
+    DateTimeOffset? ReviewCreatedAt = null);
+
+public sealed record IngestedReviewResult(
+    Guid ReviewId,
+    Guid StoreId,
+    string StoreName,
+    string? CustomerName = null,
+    string? ProductName = null);
+
+/// <summary>
+/// Hợp đồng cho phép luồng ingest ngoài CoreSync (Excel upload) lưu bản ghi Review thật vào coresync.Reviews
+/// để đồng bộ Dashboard, Word Cloud, Review Feed và phân quyền Store theo Tenant.
+/// </summary>
+public interface IReviewIngestionContract
+{
+    Task<IngestedReviewResult> IngestAsync(IngestReviewRequest request, CancellationToken cancellationToken = default);
+
+    async Task<List<IngestedReviewResult>> IngestManyAsync(
+        IReadOnlyList<IngestReviewRequest> requests, CancellationToken cancellationToken = default)
+    {
+        var results = new List<IngestedReviewResult>(requests.Count);
+        foreach (var req in requests)
+            results.Add(await IngestAsync(req, cancellationToken));
+        return results;
     }
 }
 
@@ -116,7 +153,47 @@ public interface IInferenceLookupContract
         }
         return result;
     }
+
+    Task<IReadOnlyList<Guid>> GetReviewIdsByKeywordAsync(string keyword, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<Guid>>([]);
+
+    /// <summary>
+    /// P1-BE-03: Trả về danh sách ReviewId theo nhãn cảm xúc ngay trong SQL của Module Inference
+    /// (để CoreSync lọc + phân trang TRƯỚC khi tải dữ liệu thay vì tải toàn bộ bảng lên RAM).
+    /// includeMixed=true với "NEG" sẽ gộp cả MIXED. candidateReviewIds (nếu có) giới hạn phạm vi tìm.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> GetReviewIdsBySentimentAsync(
+        string sentiment, bool includeMixed = false,
+        IEnumerable<Guid>? candidateReviewIds = null,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<Guid>>([]);
+
+    /// <summary>REQ-REM-03: Chi tiết phân tích AI thật (Id, ProcessedAt, Aspects, Keywords) cho trang chi tiết Review.</summary>
+    Task<InferenceDetailContractDto?> GetDetailByReviewIdAsync(Guid reviewId, CancellationToken cancellationToken = default)
+        => Task.FromResult<InferenceDetailContractDto?>(null);
 }
+
+public sealed record InferenceAspectContractDto(
+    long Id, string MacroCategory, string MicroAspect, string Sentiment,
+    float AspectScore, float SentimentScore, string? EvidenceText, string? OverrideReason);
+
+public sealed record InferenceKeywordContractDto(long Id, string Keyword, float Weight);
+
+public sealed record InferenceDetailContractDto(
+    Guid AnalysisId,
+    Guid ReviewId,
+    string OverallSentiment,
+    float Confidence,
+    bool IsSpam,
+    bool IsIntentQa,
+    string? CustomerInsight,
+    string? RootCause,
+    string? BusinessRecommendation,
+    string? SuggestedResponse,
+    string ModelVersion,
+    DateTimeOffset ProcessedAt,
+    IReadOnlyList<InferenceAspectContractDto> Aspects,
+    IReadOnlyList<InferenceKeywordContractDto> Keywords);
 
 /// <summary>
 /// Kết quả sinh câu trả lời ngữ cảnh từ kiến trúc Hybrid ABSA + LLM (HC-04).

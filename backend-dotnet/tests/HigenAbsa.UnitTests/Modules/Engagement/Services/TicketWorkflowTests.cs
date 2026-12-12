@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using HigenAbsa.Modules.Engagement.Application.DTOs;
 using HigenAbsa.Modules.Engagement.Domain;
 using HigenAbsa.Modules.Engagement.Endpoints;
 using HigenAbsa.SharedKernel.Contracts;
@@ -442,5 +443,74 @@ public class TicketWorkflowTests
 
         var stats = await context.TicketService.GetTicketStatsAsync();
         Assert.Equal(1, stats.SlaBreachedCount);
+    }
+
+    [Fact]
+    public async Task CreateTicketAsync_ValidAndEdgeCases_CreatesSlaOrThrows404And409()
+    {
+        using var context = new EngagementTestContext();
+        var storeId = Guid.NewGuid();
+        var reviewId = Guid.NewGuid();
+
+        context.StoreLookup.Stores[storeId] = new StoreContractDto(storeId, "HIGEN Sound Mall", 1, "SHOPEE", "CONNECTED");
+        context.ReviewLookup.Reviews[reviewId] = new ReviewContractDto(
+            reviewId, storeId, 1, "Tai nghe bị rè một bên", DateTimeOffset.UtcNow, "ANALYZED", "Nguyễn An", "Tai Nghe TWS", "HIGEN Sound Mall");
+
+        // 1. Missing review -> KeyNotFoundException (404)
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => context.TicketService.CreateTicketAsync(new CreateTicketRequest
+        {
+            ReviewId = Guid.NewGuid(),
+            Title = "Missing review"
+        }));
+
+        // 2. Valid review -> Created with SLA DueAt + StoreName + TICKET_CREATED notification
+        var created = await context.TicketService.CreateTicketAsync(new CreateTicketRequest
+        {
+            ReviewId = reviewId,
+            Title = "Xử lý khiếu nại rè tai nghe"
+        });
+
+        Assert.Equal("OPEN", created.Status);
+        Assert.Equal("URGENT", created.Priority);
+        Assert.Equal("HIGEN Sound Mall", created.StoreName);
+        Assert.Equal("Nguyễn An", created.CustomerName);
+        Assert.NotNull(created.DueAt);
+        Assert.Single(context.DbContext.Notifications.Where(n => n.ReferenceId == created.Id && n.Type == "TICKET_CREATED"));
+
+        // 3. Duplicate ticket for same review -> InvalidOperationException (409 Conflict)
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.TicketService.CreateTicketAsync(new CreateTicketRequest
+        {
+            ReviewId = reviewId,
+            Title = "Duplicate"
+        }));
+    }
+
+    [Fact]
+    public async Task GetTicketsAsync_PopulatesStoreNameFromReviewLookupWithoutExtraStoreLookupCall()
+    {
+        using var context = new EngagementTestContext();
+        var storeId = Guid.NewGuid();
+        var reviewId = Guid.NewGuid();
+
+        context.ReviewLookup.Reviews[reviewId] = new ReviewContractDto(
+            reviewId, storeId, 2, "Giao chậm", DateTimeOffset.UtcNow, "ANALYZED", "Trần Bình", "Bàn phím cơ", "HIGEN Gear Store");
+        context.DbContext.Tickets.Add(new Ticket
+        {
+            Id = Guid.NewGuid(),
+            ReviewId = reviewId,
+            StoreId = storeId,
+            CustomerName = "Trần Bình",
+            Title = "Giao chậm",
+            Priority = "HIGH",
+            Status = "OPEN",
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await context.DbContext.SaveChangesAsync();
+
+        var page = await context.TicketService.GetTicketsAsync(1, 20, null, null, null);
+
+        var item = Assert.Single(page.Items);
+        Assert.Equal("HIGEN Gear Store", item.StoreName);
+        Assert.Equal(0, context.StoreLookup.GetByIdsCalls);
     }
 }

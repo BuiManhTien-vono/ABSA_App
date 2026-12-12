@@ -372,9 +372,9 @@ public class PasswordAndAccountTests
         var logoutMethod = typeof(AuthController).GetMethod(nameof(AuthController.Logout));
         var changePwdMethod = typeof(AuthController).GetMethod(nameof(AuthController.ChangePassword));
 
-        // 2 & 3. Act & Assert (Kiểm chứng): UserController phải khóa chặt Roles="ADMIN"; Logout & ChangePassword phải có [Authorize]
+        // 2 & 3. Act & Assert (Kiểm chứng): UserController phải giới hạn Roles="ADMIN,SUPER_ADMIN"; Logout & ChangePassword phải có [Authorize]
         Assert.NotNull(userCtrlAuth);
-        Assert.Equal("ADMIN", userCtrlAuth.Roles);
+        Assert.Equal("ADMIN,SUPER_ADMIN", userCtrlAuth.Roles);
         Assert.NotNull(logoutMethod);
         Assert.NotNull(Attribute.GetCustomAttribute(logoutMethod, typeof(AuthorizeAttribute)));
         Assert.NotNull(changePwdMethod);

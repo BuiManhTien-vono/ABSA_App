@@ -1,7 +1,7 @@
 // src/services/apiClient.js
 // Wrapper fetch với auto-inject Bearer Token, Single-flight Auto Refresh & HttpOnly Cookie support
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5058';
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
 export function buildQuery(params = {}) {
   const cleaned = {};
@@ -89,7 +89,6 @@ class ApiClient {
 
   async request(path, options = {}, isRetry = false) {
     const isFormData = options.body instanceof FormData;
-    const { _retried, ...fetchOptions } = options;
     const headers = { ...options.headers };
 
     if (!isFormData && !headers['Content-Type']) {
@@ -128,7 +127,9 @@ class ApiClient {
 
       this.clearSession();
       window.location.href = '/login?reason=expired';
-      throw new Error('Phiên đăng nhập hết hạn.');
+      const expiredErr = new Error('Phiên đăng nhập hết hạn.');
+      expiredErr.status = 401;
+      throw expiredErr;
     }
 
     if (!response.ok) {
@@ -137,7 +138,9 @@ class ApiClient {
       if (!msg && error.errors && typeof error.errors === 'object') {
         msg = Object.values(error.errors).flat().join('; ');
       }
-      throw new Error(msg || `Lỗi ${response.status}`);
+      const err = new Error(msg || `Lỗi ${response.status}`);
+      err.status = response.status;
+      throw err;
     }
 
     if (options.responseType === 'blob') {
@@ -162,6 +165,14 @@ class ApiClient {
   put(path, body, options = {}) {
     return this.request(path, {
       method: 'PUT',
+      body,
+      ...options,
+    });
+  }
+
+  patch(path, body, options = {}) {
+    return this.request(path, {
+      method: 'PATCH',
       body,
       ...options,
     });

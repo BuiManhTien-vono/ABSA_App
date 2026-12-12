@@ -21,6 +21,7 @@ public class SecurityDbContext : DbContext
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<SystemUser> SystemUsers => Set<SystemUser>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<TenantSetting> TenantSettings => Set<TenantSetting>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -69,6 +70,14 @@ public class SecurityDbContext : DbContext
                   .WithMany()
                   .HasForeignKey(e => e.UserId)
                   .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TenantSetting>(entity =>
+        {
+            entity.ToTable("TenantSettings", SchemaName);
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.TenantId).IsUnique();
+            entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
         });
     }
 }

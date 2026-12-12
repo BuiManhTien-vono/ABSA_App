@@ -1,5 +1,6 @@
 using System.Data;
 using System.Text;
+using System.Text.Json;
 using ExcelDataReader;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -7,6 +8,8 @@ using HigenAbsa.Modules.Inference.Application.Core;
 using HigenAbsa.Modules.Inference.Application.DTOs;
 using HigenAbsa.Modules.Inference.Domain;
 using HigenAbsa.Modules.Inference.Infrastructure;
+using HigenAbsa.SharedKernel.Contracts;
+using HigenAbsa.SharedKernel.Domain;
 using HigenAbsa.SharedKernel.Events;
 
 namespace HigenAbsa.Modules.Inference.Application.Services;
@@ -15,25 +18,23 @@ public class ExcelAnalysisService(
     IInferenceService inferenceService,
     InferenceDbContext db,
     IInMemoryEventBus eventBus,
-    ILogger<ExcelAnalysisService> logger) : IExcelAnalysisService
+    ILogger<ExcelAnalysisService> logger,
+    IReviewIngestionContract? reviewIngestion = null,
+    IOutboxTransactionRunner? outboxTx = null) : IExcelAnalysisService
 {
-    public async Task<ExcelAnalysisResultDto> ProcessExcelStreamAsync(
-        Stream stream,
-        string fileName,
-        bool saveToDb = true)
+    private static readonly Guid FallbackExcelStoreId = Guid.Parse("eeeeeeee-0000-0000-0000-000000000001");
+    private sealed record ExtractedExcelRow(string CommentText, string? ProductName, string? CustomerName, byte Rating);
+
+    private static (List<ExtractedExcelRow> Rows, int TotalTableRows) ExtractRows(Stream stream, string fileName)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
-
-        logger.LogInformation("Processing Excel/CSV review analysis stream: {FileName} (saveToDb={SaveToDb})", fileName, saveToDb);
 
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
         string ext = Path.GetExtension(fileName).ToLowerInvariant();
         if (ext != ".xlsx" && ext != ".xls" && ext != ".csv")
-        {
             throw new InvalidOperationException($"Unsupported file extension '{ext}'. Only .xlsx, .xls, and .csv are supported.");
-        }
 
         using var reader = ext == ".csv"
             ? ExcelReaderFactory.CreateCsvReader(stream)
@@ -41,27 +42,17 @@ public class ExcelAnalysisService(
 
         var dataSet = reader.AsDataSet(new ExcelDataSetConfiguration
         {
-            ConfigureDataTable = _ => new ExcelDataTableConfiguration
-            {
-                UseHeaderRow = true
-            }
+            ConfigureDataTable = _ => new ExcelDataTableConfiguration { UseHeaderRow = true }
         });
 
         if (dataSet.Tables.Count == 0 || dataSet.Tables[0].Rows.Count == 0)
-        {
             throw new InvalidOperationException("Uploaded Excel file contains no worksheets or data rows.");
-        }
 
         if (dataSet.Tables[0].Rows.Count > 2000)
-        {
             throw new InvalidOperationException($"File contains too many rows ({dataSet.Tables[0].Rows.Count}). Maximum allowed for Excel analysis is 2000 rows.");
-        }
 
         var table = dataSet.Tables[0];
-        int commentCol = -1;
-        int productCol = -1;
-        int customerCol = -1;
-        int ratingCol = -1;
+        int commentCol = -1, productCol = -1, customerCol = -1, ratingCol = -1;
 
         for (int i = 0; i < table.Columns.Count; i++)
         {
@@ -74,18 +65,18 @@ public class ExcelAnalysisService(
             {
                 commentCol = i;
             }
-            else if (productCol == -1 && (colName == "title" || colName.Contains("sản phẩm") ||
-                                         colName.Contains("tên sp") ||
-                                         (colName.Contains("product") && !colName.Contains("_id")) ||
-                                         (colName.Contains("name") && !colName.Contains("user"))))
-            {
-                productCol = i;
-            }
             else if (customerCol == -1 && (colName.Contains("customer") || colName.Contains("khách hàng") ||
                                           colName.Contains("buyer") || colName.Contains("người mua") ||
                                           colName.Contains("user_name") || colName.Contains("username")))
             {
                 customerCol = i;
+            }
+            else if (productCol == -1 && (colName == "title" || colName.Contains("sản phẩm") ||
+                                         colName.Contains("tên sp") ||
+                                         (colName.Contains("product") && !colName.Contains("_id")) ||
+                                         (colName.Contains("name") && !colName.Contains("user") && !colName.Contains("customer"))))
+            {
+                productCol = i;
             }
             else if (ratingCol == -1 && (colName.Contains("rating") || colName.Contains("điểm") ||
                                         colName.Contains("sao") || colName.Contains("score") || colName.Contains("star")))
@@ -98,21 +89,14 @@ public class ExcelAnalysisService(
         {
             for (int i = 0; i < table.Columns.Count; i++)
             {
-                if (table.Columns[i].DataType == typeof(string))
-                {
-                    commentCol = i;
-                    break;
-                }
+                if (table.Columns[i].DataType == typeof(string)) { commentCol = i; break; }
             }
         }
 
         if (commentCol == -1)
-        {
             throw new InvalidOperationException("Could not detect review comment column in file.");
-        }
 
-        var extractedRows = new List<(string CommentText, string? ProductName, string? CustomerName, byte Rating)>();
-
+        var extractedRows = new List<ExtractedExcelRow>();
         foreach (DataRow row in table.Rows)
         {
             string comment = row[commentCol]?.ToString()?.Trim() ?? "";
@@ -123,28 +107,46 @@ public class ExcelAnalysisService(
 
             byte rating = 5;
             if (ratingCol >= 0 && byte.TryParse(row[ratingCol]?.ToString()?.Trim(), out var parsedRate) && parsedRate >= 1 && parsedRate <= 5)
-            {
                 rating = parsedRate;
-            }
 
-            extractedRows.Add((comment, prod, cust, rating));
+            extractedRows.Add(new ExtractedExcelRow(comment, prod, cust, rating));
         }
 
         if (extractedRows.Count == 0)
-        {
             throw new InvalidOperationException("No valid reviews found in the uploaded file.");
-        }
+
+        return (extractedRows, table.Rows.Count);
+    }
+
+    public async Task<ExcelAnalysisResultDto> ProcessExcelStreamAsync(
+        Stream stream,
+        string fileName,
+        bool saveToDb = true,
+        Guid? storeId = null)
+    {
+        logger.LogInformation("Processing Excel/CSV review analysis stream: {FileName} (saveToDb={SaveToDb})", fileName, saveToDb);
+        var (extractedRows, totalTableRows) = ExtractRows(stream, fileName);
 
         // Run batch AI prediction
         var texts = extractedRows.Select(r => r.CommentText).ToList();
         var predictions = await inferenceService.PredictManyAsync(texts);
 
+        List<IngestedReviewResult>? ingestedBatch = null;
+        if (saveToDb && reviewIngestion != null)
+        {
+            var requests = extractedRows.Select(r => new IngestReviewRequest(
+                storeId, null, r.Rating, r.CommentText, r.CustomerName, r.ProductName)).ToList();
+            ingestedBatch = await reviewIngestion.IngestManyAsync(requests);
+        }
+
         var analyzedRows = new List<AnalyzedReviewRowDto>();
         var aspectMap = new Dictionary<string, (int Total, int Pos, int Neu, int Neg)>();
         int posCount = 0, neuCount = 0, negCount = 0;
-        var virtualStoreId = Guid.NewGuid();
+        Guid resolvedStoreId = storeId ?? FallbackExcelStoreId;
+        string? resolvedStoreName = null;
 
         var pendingReviewEvents = new List<ReviewCreatedIntegrationEvent>();
+        var pendingAnalyzedEvents = new List<ReviewAnalyzedIntegrationEvent>();
         var pendingNegativeEvents = new List<NegativeReviewDetectedIntegrationEvent>();
 
         for (int i = 0; i < extractedRows.Count; i++)
@@ -152,6 +154,8 @@ public class ExcelAnalysisService(
             var item = extractedRows[i];
             var pred = predictions[i];
             var reviewId = Guid.NewGuid();
+            Guid targetStoreId = storeId ?? FallbackExcelStoreId;
+            string? targetStoreName = null;
 
             switch (pred.OverallSentiment.Label.ToUpper())
             {
@@ -188,6 +192,16 @@ public class ExcelAnalysisService(
 
             if (saveToDb)
             {
+                if (ingestedBatch != null)
+                {
+                    var ingested = ingestedBatch[i];
+                    reviewId = ingested.ReviewId;
+                    targetStoreId = ingested.StoreId;
+                    targetStoreName = ingested.StoreName;
+                    resolvedStoreId = ingested.StoreId;
+                    resolvedStoreName = ingested.StoreName;
+                }
+
                 db.ReviewAIAnalyses.Add(new ReviewAIAnalysis
                 {
                     ReviewId = reviewId,
@@ -227,28 +241,49 @@ public class ExcelAnalysisService(
                     });
                 }
 
-                // Queue events to publish AFTER SaveChangesAsync so ReviewCreatedEventHandler sees existing analysis
+                // Queue events to publish AFTER SaveChangesAsync so handlers see persisted analysis & review
                 pendingReviewEvents.Add(new ReviewCreatedIntegrationEvent(
-                    reviewId, virtualStoreId, item.Rating, item.CommentText, DateTimeOffset.UtcNow));
+                    reviewId, targetStoreId, item.Rating, item.CommentText, DateTimeOffset.UtcNow)
+                {
+                    CustomerName = item.CustomerName,
+                    ProductName = item.ProductName,
+                    StoreName = targetStoreName
+                });
 
-                if (pred.OverallSentiment.Label == "NEG")
+                pendingAnalyzedEvents.Add(new ReviewAnalyzedIntegrationEvent(
+                    reviewId,
+                    pred.OverallSentiment.Label,
+                    pred.OverallSentiment.Score,
+                    pred.Insight?.RootCause,
+                    pred.Insight?.SuggestedSellerResponse,
+                    targetStoreId,
+                    item.Rating));
+
+                if (pred.OverallSentiment.Label == "NEG" || item.Rating <= 2)
                 {
                     pendingNegativeEvents.Add(new NegativeReviewDetectedIntegrationEvent(
-                        reviewId, virtualStoreId, item.CustomerName ?? "Khách hàng", "",
-                        $"Khiếu nại Excel: {item.ProductName ?? "Sản phẩm"}", item.CommentText, "MEDIUM"));
+                        reviewId, targetStoreId, item.CustomerName ?? "Khách hàng", "",
+                        $"Khiếu nại Excel: {item.ProductName ?? "Sản phẩm"}",
+                        item.CommentText,
+                        TicketPriorityPolicy.FromRating(item.Rating)));
                 }
             }
         }
 
         if (saveToDb)
         {
-            await db.SaveChangesAsync();
+            async Task CommitAsync(CancellationToken ct)
+            {
+                await db.SaveChangesAsync(ct);
+                await eventBus.PublishManyAsync(pendingReviewEvents, ct);
+                await eventBus.PublishManyAsync(pendingAnalyzedEvents, ct);
+                await eventBus.PublishManyAsync(pendingNegativeEvents, ct);
+            }
 
-            foreach (var ev in pendingReviewEvents)
-                await eventBus.PublishAsync(ev);
-
-            foreach (var ev in pendingNegativeEvents)
-                await eventBus.PublishAsync(ev);
+            if (outboxTx != null)
+                await outboxTx.ExecuteAsync(db, CommitAsync);
+            else
+                await CommitAsync(CancellationToken.None);
         }
 
         int total = extractedRows.Count;
@@ -273,7 +308,7 @@ public class ExcelAnalysisService(
         return new ExcelAnalysisResultDto
         {
             FileName = fileName,
-            TotalRows = table.Rows.Count,
+            TotalRows = totalTableRows,
             ProcessedRows = total,
             PositiveCount = posCount,
             NeutralCount = neuCount,
@@ -281,10 +316,137 @@ public class ExcelAnalysisService(
             PositivePercentage = total > 0 ? (float)Math.Round(100.0 * posCount / total, 1) : 0,
             NeutralPercentage = total > 0 ? (float)Math.Round(100.0 * neuCount / total, 1) : 0,
             NegativePercentage = total > 0 ? (float)Math.Round(100.0 * negCount / total, 1) : 0,
-            StoreId = virtualStoreId,
-            StoreName = $"Excel Import - {Path.GetFileNameWithoutExtension(fileName)}",
+            StoreId = resolvedStoreId,
+            StoreName = resolvedStoreName ?? $"Excel Import - {Path.GetFileNameWithoutExtension(fileName)}",
             TopAspects = topAspects,
             Reviews = analyzedRows
+        };
+    }
+
+    public async Task<ExcelBatchJobStatusDto> EnqueueExcelStreamAsync(
+        Stream stream,
+        string fileName,
+        Guid? storeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (extractedRows, _) = ExtractRows(stream, fileName);
+        if (reviewIngestion == null)
+            throw new InvalidOperationException("Review ingestion contract is required for async Excel queueing.");
+
+        var ingested = await reviewIngestion.IngestManyAsync(
+            extractedRows.Select(r => new IngestReviewRequest(
+                storeId, null, r.Rating, r.CommentText, r.CustomerName, r.ProductName)).ToList(),
+            cancellationToken);
+
+        var resolvedStoreId = ingested[0].StoreId;
+        var resolvedStoreName = ingested[0].StoreName;
+        var reviewIds = ingested.Select(x => x.ReviewId).ToList();
+
+        var job = new ExcelBatchJob
+        {
+            Id = Guid.NewGuid(),
+            FileName = fileName,
+            StoreId = resolvedStoreId,
+            StoreName = resolvedStoreName,
+            TotalRows = ingested.Count,
+            Status = "PROCESSING",
+            ReviewIdsJson = JsonSerializer.Serialize(reviewIds),
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        db.ExcelBatchJobs.Add(job);
+
+        var now = DateTimeOffset.UtcNow;
+        var events = ingested.Select((ing, idx) =>
+        {
+            var row = extractedRows[idx];
+            return new ReviewCreatedIntegrationEvent(ing.ReviewId, ing.StoreId, row.Rating, row.CommentText, now)
+            {
+                CustomerName = ing.CustomerName,
+                ProductName = ing.ProductName,
+                StoreName = ing.StoreName
+            };
+        }).ToList();
+
+        async Task CommitAsync(CancellationToken ct)
+        {
+            await db.SaveChangesAsync(ct);
+            await eventBus.PublishManyAsync(events, ct);
+        }
+
+        if (outboxTx != null)
+            await outboxTx.ExecuteAsync(db, CommitAsync, cancellationToken);
+        else
+            await CommitAsync(cancellationToken);
+
+        return (await GetBatchJobStatusAsync(job.Id, cancellationToken))!;
+    }
+
+    public async Task<ExcelBatchJobStatusDto?> GetBatchJobStatusAsync(
+        Guid batchId,
+        CancellationToken cancellationToken = default)
+    {
+        var job = await db.ExcelBatchJobs.FirstOrDefaultAsync(j => j.Id == batchId, cancellationToken);
+        if (job == null) return null;
+
+        var reviewIds = JsonSerializer.Deserialize<List<Guid>>(job.ReviewIdsJson) ?? [];
+        var analyses = reviewIds.Count == 0
+            ? []
+            : await db.ReviewAIAnalyses.AsNoTracking()
+                .Where(a => reviewIds.Contains(a.ReviewId))
+                .ToListAsync(cancellationToken);
+
+        int processed = analyses.Select(a => a.ReviewId).Distinct().Count();
+        int pos = analyses.Count(a => a.OverallSentiment == "POS");
+        int neu = analyses.Count(a => a.OverallSentiment == "NEU");
+        int neg = analyses.Count(a => a.OverallSentiment is "NEG" or "MIXED");
+
+        var aspects = reviewIds.Count == 0
+            ? []
+            : await db.ReviewAspects.AsNoTracking()
+                .Where(a => reviewIds.Contains(a.ReviewId))
+                .ToListAsync(cancellationToken);
+
+        var topAspects = aspects
+            .GroupBy(a => new { a.MacroCategory, a.MicroAspect })
+            .Select(g => new AspectSummaryDto
+            {
+                MacroCategory = g.Key.MacroCategory,
+                MicroAspect = g.Key.MicroAspect,
+                TotalMentions = g.Count(),
+                PositiveMentions = g.Count(x => x.Sentiment == "POS"),
+                NeutralMentions = g.Count(x => x.Sentiment == "NEU"),
+                NegativeMentions = g.Count(x => x.Sentiment == "NEG")
+            })
+            .OrderByDescending(x => x.TotalMentions)
+            .Take(10)
+            .ToList();
+
+        var isCompleted = job.TotalRows > 0 && processed >= job.TotalRows;
+        if (isCompleted && job.Status != "COMPLETED")
+        {
+            job.Status = "COMPLETED";
+            job.CompletedAt ??= DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return new ExcelBatchJobStatusDto
+        {
+            BatchId = job.Id,
+            Status = job.Status,
+            FileName = job.FileName,
+            TotalRows = job.TotalRows,
+            ProcessedRows = processed,
+            PositiveCount = pos,
+            NeutralCount = neu,
+            NegativeCount = neg,
+            PositivePercentage = processed > 0 ? (float)Math.Round(100.0 * pos / processed, 1) : 0,
+            NeutralPercentage = processed > 0 ? (float)Math.Round(100.0 * neu / processed, 1) : 0,
+            NegativePercentage = processed > 0 ? (float)Math.Round(100.0 * neg / processed, 1) : 0,
+            StoreId = job.StoreId,
+            StoreName = job.StoreName,
+            TopAspects = topAspects,
+            CreatedAt = job.CreatedAt,
+            CompletedAt = job.CompletedAt
         };
     }
 

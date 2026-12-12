@@ -1,6 +1,6 @@
 import { NavLink, useNavigate, Link } from 'react-router-dom';
 import {
-  BarChart2,
+  Building2,
   FileText,
   Headphones,
   LayoutDashboard,
@@ -10,6 +10,7 @@ import {
   Package,
   Settings,
   Shield,
+  ShieldCheck,
   Sparkles,
   Users,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ const NAV_ITEMS = [
 const ROLE_RESTRICTED_ITEMS = { '/connect': ['ADMIN', 'STORE_MANAGER'] };
 
 const ROLE_LABELS = {
+  SUPER_ADMIN: 'Quản trị nền tảng',
   ADMIN: 'Quản trị viên',
   STORE_MANAGER: 'Quản lý cửa hàng',
   CSKH_STAFF: 'Nhân viên CSKH',
@@ -65,7 +67,8 @@ export default function Sidebar() {
     || 'Tài khoản';
   const role = ROLE_LABELS[user?.role] || user?.role || 'Người dùng';
   const initials = getInitials(displayName) || 'U';
-  const isAdmin = user?.role === 'ADMIN';
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const isAdmin = user?.role === 'ADMIN' || isSuperAdmin;
 
   return (
     <aside className="sidebar-container">
@@ -111,6 +114,24 @@ export default function Sidebar() {
               <Shield size={16} strokeWidth={1.7} />
               <span className="sidebar-nav-label">Quản lý User</span>
             </NavLink>
+            <NavLink
+              to="/audit-logs"
+              className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
+              title="Nhật ký Hệ thống"
+            >
+              <ShieldCheck size={16} strokeWidth={1.7} />
+              <span className="sidebar-nav-label">Nhật ký Hệ thống</span>
+            </NavLink>
+            {isSuperAdmin && (
+              <NavLink
+                to="/tenants"
+                className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
+                title="Quản lý Tenant"
+              >
+                <Building2 size={16} strokeWidth={1.7} />
+                <span className="sidebar-nav-label">Quản lý Tenant</span>
+              </NavLink>
+            )}
           </>
         )}
       </nav>

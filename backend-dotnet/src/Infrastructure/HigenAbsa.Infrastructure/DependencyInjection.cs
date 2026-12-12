@@ -4,7 +4,9 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using HigenAbsa.Infrastructure.Auditing;
 using HigenAbsa.Infrastructure.Events;
+using HigenAbsa.SharedKernel.Auditing;
 using HigenAbsa.Infrastructure.Messaging;
 using HigenAbsa.Infrastructure.Security;
 using HigenAbsa.Infrastructure.Tenancy;
@@ -25,8 +27,13 @@ public static class DependencyInjection
         services.AddSingleton<ITenantProvider, HttpTenantProvider>();
         services.AddSingleton<TenantSaveChangesInterceptor>();
         services.AddSingleton<IInterceptor>(sp => sp.GetRequiredService<TenantSaveChangesInterceptor>());
+        services.AddSingleton<ICurrentUserAccessor, HttpCurrentUserAccessor>();
+        services.TryAddSingleton<IAuditTrailSink, NullAuditTrailSink>();
+        services.AddSingleton<AuditableSaveChangesInterceptor>();
+        services.AddSingleton<IInterceptor>(sp => sp.GetRequiredService<AuditableSaveChangesInterceptor>());
         services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
         services.AddSingleton<IInMemoryEventBus, InMemoryEventBus>();
+        services.TryAddSingleton<IOutboxTransactionRunner>(_ => new EfOutboxTransactionRunner(null));
         return services;
     }
 
@@ -57,6 +64,7 @@ public static class DependencyInjection
             });
 
             services.Replace(ServiceDescriptor.Singleton<IInMemoryEventBus, TransactionalOutboxEventBus>());
+            services.Replace(ServiceDescriptor.Singleton<IOutboxTransactionRunner>(new EfOutboxTransactionRunner(messagingOptions)));
 
             if (messagingOptions.UseOutbox && messagingOptions.EnableOutboxRelay)
             {

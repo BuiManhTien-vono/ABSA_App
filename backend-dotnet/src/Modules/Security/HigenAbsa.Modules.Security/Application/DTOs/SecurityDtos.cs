@@ -145,3 +145,58 @@ public class UpdateTenantRequest
     public int? QuotaPerMonth { get; set; }
 }
 
+public class ActiveSessionDto
+{
+    public Guid Id { get; set; }
+    public string? CreatedByIp { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public bool IsCurrent { get; set; }
+}
+
+public class TenantSettingsViewDto
+{
+    public Guid TenantId { get; set; }
+    public int? NegativeSpikeThreshold { get; set; }
+    public int? NegativeSpikeWindowMinutes { get; set; }
+    public bool HasTelegramBotToken { get; set; }
+    public string? TelegramChatId { get; set; }
+    public string? WebhookUrl { get; set; }
+    public bool? WeeklyDigestEnabled { get; set; }
+    public string? WeeklyDigestDayOfWeek { get; set; }
+    public int? WeeklyDigestHour { get; set; }
+    public int? WeeklyDigestMinute { get; set; }
+    public List<string> WeeklyDigestRecipients { get; set; } = [];
+}
+
+public class UpdateTenantSettingsRequest
+{
+    [Range(1, 100)]
+    public int? NegativeSpikeThreshold { get; set; }
+
+    [Range(5, 1440)]
+    public int? NegativeSpikeWindowMinutes { get; set; }
+
+    public string? TelegramBotToken { get; set; }
+    public bool ClearTelegramBotToken { get; set; }
+
+    [MaxLength(100)]
+    public string? TelegramChatId { get; set; }
+
+    [MaxLength(500)]
+    public string? WebhookUrl { get; set; }
+
+    public bool? WeeklyDigestEnabled { get; set; }
+
+    [MaxLength(20)]
+    public string? WeeklyDigestDayOfWeek { get; set; }
+
+    [Range(0, 23)]
+    public int? WeeklyDigestHour { get; set; }
+
+    [Range(0, 59)]
+    public int? WeeklyDigestMinute { get; set; }
+
+    public List<string>? WeeklyDigestRecipients { get; set; }
+}
+

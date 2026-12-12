@@ -22,6 +22,7 @@ public class InferenceDbContext : DbContext
     public DbSet<ReviewAspect> ReviewAspects => Set<ReviewAspect>();
     public DbSet<ReviewKeyword> ReviewKeywords => Set<ReviewKeyword>();
     public DbSet<LabelFeedback> LabelFeedbacks => Set<LabelFeedback>();
+    public DbSet<ExcelBatchJob> ExcelBatchJobs => Set<ExcelBatchJob>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -64,6 +65,15 @@ public class InferenceDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.CorrectedOverall);
             entity.HasIndex(e => e.ExportedForTraining);
+            entity.HasIndex(e => e.TenantId);
+            entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
+        });
+
+        modelBuilder.Entity<ExcelBatchJob>(entity =>
+        {
+            entity.ToTable("ExcelBatchJobs", SchemaName);
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Status);
             entity.HasIndex(e => e.TenantId);
             entity.HasQueryFilter(e => e.TenantId == CurrentTenantId);
         });

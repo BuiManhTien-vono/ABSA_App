@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Bell,
   AlertTriangle,
   Headphones,
   MessageSquare,
@@ -12,7 +11,6 @@ import {
   ExternalLink,
   CheckCheck,
   Search,
-  Filter,
   Inbox
 } from 'lucide-react';
 import notificationService from '../services/notificationService';
@@ -60,19 +58,17 @@ function getCategoryBadge(category) {
 export default function NotificationsPage() {
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState(() => notificationService.getNotifications());
+  const [unreadCount, setUnreadCount] = useState(() => notificationService.getUnreadCount());
   const [activeCategory, setActiveCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     const unsubscribe = notificationService.subscribe((updated) => {
       setNotifications(updated);
+      setUnreadCount(notificationService.getUnreadCount());
     });
     return () => unsubscribe();
   }, []);
-
-  const unreadCount = useMemo(() => {
-    return notifications.filter((n) => !n.read).length;
-  }, [notifications]);
 
   const filteredNotifications = useMemo(() => {
     return notifications.filter((n) => {
@@ -163,7 +159,15 @@ export default function NotificationsPage() {
                 aria-selected={isActive}
                 type="button"
                 className={`notif-tab-item ${isActive ? 'active' : ''}`}
-                onClick={() => setActiveCategory(cat.key)}
+                onClick={() => {
+                  const prevCategory = activeCategory;
+                  setActiveCategory(cat.key);
+                  if (cat.key === 'UNREAD') {
+                    notificationService.syncFromServer(true);
+                  } else if (prevCategory === 'UNREAD') {
+                    notificationService.syncFromServer(false);
+                  }
+                }}
               >
                 {cat.label}
                 {badge !== null && badge > 0 && (
