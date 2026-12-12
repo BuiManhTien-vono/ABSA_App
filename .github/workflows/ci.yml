@@ -46,6 +46,13 @@ jobs:
               print("ERROR: Backend line coverage is below 50% threshold")
               sys.exit(1)
 
+      - name: Upload Backend Cobertura coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-cobertura-coverage
+          path: TestResults/**/coverage.cobertura.xml
+
   frontend-ci:
     name: Frontend Lint, Unit Tests, Coverage Gate & Vite Build
     runs-on: ubuntu-latest
@@ -67,6 +74,13 @@ jobs:
 
       - name: Run Vitest suite with v8 coverage thresholds
         run: npm --prefix frontend run test:coverage
+
+      - name: Upload Frontend v8 coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-v8-coverage
+          path: frontend/coverage/
 
       - name: Build Vite production bundle
         run: npm --prefix frontend run build
@@ -124,10 +138,10 @@ jobs:
       - name: Start full stack via Docker Compose
         run: docker compose up -d --build
 
-      - name: Wait for Backend /health & Frontend
+      - name: Wait for Backend & Frontend /health
         run: |
           for i in $(seq 1 40); do
-            if curl -sf http://localhost:80/api/v1/health && curl -sf http://localhost:80/health; then
+            if curl -sf http://localhost:5173/health/live && curl -sf http://localhost:5173/health; then
               echo "Stack is healthy"
               exit 0
             fi
@@ -138,8 +152,15 @@ jobs:
 
       - name: Run Playwright Smoke Suite
         env:
-          PLAYWRIGHT_BASE_URL: http://localhost:80
+          PLAYWRIGHT_BASE_URL: http://localhost:5173
         run: npm --prefix frontend run test:e2e
+
+      - name: Upload Playwright E2E report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-report
+          path: frontend/playwright-report/
 
       - name: Tear down Docker Compose stack
         if: always()

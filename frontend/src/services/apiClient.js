@@ -127,7 +127,9 @@ class ApiClient {
 
       this.clearSession();
       window.location.href = '/login';
-      throw new Error('Phiên đăng nhập hết hạn.');
+      const expiredErr = new Error('Phiên đăng nhập hết hạn.');
+      expiredErr.status = 401;
+      throw expiredErr;
     }
 
     if (!response.ok) {

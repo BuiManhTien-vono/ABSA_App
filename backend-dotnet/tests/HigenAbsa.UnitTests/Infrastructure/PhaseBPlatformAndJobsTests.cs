@@ -570,4 +570,31 @@ public class PhaseBPlatformAndJobsTests
         Assert.Equal("Đã liên hệ khách đổi sản phẩm", thread[0].Content);
         Assert.True(thread[0].IsInternal);
     }
+
+    [Fact]
+    public void ModelBundle_MergeSingleRowOutputs_PreservesBatchOrderAndClassDimensions()
+    {
+        var row0 = new Dictionary<string, float[][]>
+        {
+            ["macro"] = [[0.1f, 0.9f]],
+            ["micro"] = [[0.8f, 0.2f, 0.3f]],
+            ["micro_sentiment"] = [[0.7f, 0.1f]],
+            ["overall"] = [[0.95f, 0.03f, 0.02f]],
+        };
+        var row1 = new Dictionary<string, float[][]>
+        {
+            ["macro"] = [[0.6f, 0.4f]],
+            ["micro"] = [[0.2f, 0.9f, 0.5f]],
+            ["micro_sentiment"] = [[0.2f, 0.85f]],
+            ["overall"] = [[0.05f, 0.15f, 0.80f]],
+        };
+
+        var merged = ModelBundle.MergeSingleRowOutputs([row0, row1]);
+
+        Assert.Equal(4, merged.Count);
+        Assert.Equal(2, merged["macro"].Length);
+        Assert.Equal([0.1f, 0.9f], merged["macro"][0]);
+        Assert.Equal([0.6f, 0.4f], merged["macro"][1]);
+        Assert.Equal([0.05f, 0.15f, 0.80f], merged["overall"][1]);
+    }
 }

@@ -29,6 +29,8 @@ public sealed class ModelBundle : IDisposable
 {
     private readonly InferenceSession _session;
     private readonly ViSoBertTokenizer _tokenizer;
+    private readonly ILogger<ModelBundle> _logger;
+    private volatile bool _forceSingleRowExecution;
     private bool _disposed;
 
     public LabelConfig LabelConfig { get; }
@@ -64,6 +66,7 @@ public sealed class ModelBundle : IDisposable
 
     public ModelBundle(AbsaOptions options, ILogger<ModelBundle> logger)
     {
+        _logger = logger;
         var modelDir = options.ModelDir;
         if (!Directory.Exists(modelDir))
             throw new DirectoryNotFoundException($"Model directory not found: {modelDir}");
@@ -116,10 +119,36 @@ public sealed class ModelBundle : IDisposable
             EnableCpuMemArena = true
         };
         _session = new InferenceSession(onnxPath, sessionOpts);
+        _forceSingleRowExecution = HasStaticSingleBatchDimension(_session);
 
         logger.LogInformation(
-            "Model loaded. Inputs: {Inputs} | IntraOpThreads={Intra}, InterOpThreads={Inter}, BatchSize={Batch}",
-            string.Join(", ", _session.InputNames), intraThreads, interThreads, options.BatchSize);
+            "Model loaded. Inputs: {Inputs} | IntraOpThreads={Intra}, InterOpThreads={Inter}, BatchSize={Batch}, SingleRowMode={SingleRow}",
+            string.Join(", ", _session.InputNames), intraThreads, interThreads, options.BatchSize, _forceSingleRowExecution);
+    }
+
+    public static bool HasStaticSingleBatchDimension(InferenceSession session)
+    {
+        return session.InputMetadata.Values.Any(m => m.Dimensions.Length > 0 && m.Dimensions[0] == 1)
+            || session.OutputMetadata.Values.Any(m => m.Dimensions.Length > 0 && m.Dimensions[0] == 1);
+    }
+
+    public static Dictionary<string, float[][]> MergeSingleRowOutputs(
+        IReadOnlyList<Dictionary<string, float[][]>> perRowOutputs)
+    {
+        if (perRowOutputs.Count == 0)
+            return new Dictionary<string, float[][]>();
+
+        var merged = new Dictionary<string, float[][]>(perRowOutputs[0].Count);
+        foreach (var key in perRowOutputs[0].Keys)
+        {
+            var rows = new float[perRowOutputs.Count][];
+            for (int i = 0; i < perRowOutputs.Count; i++)
+            {
+                rows[i] = perRowOutputs[i][key][0];
+            }
+            merged[key] = rows;
+        }
+        return merged;
     }
 
     /// <summary>
@@ -127,6 +156,40 @@ public sealed class ModelBundle : IDisposable
     /// Returns dict: {macro, micro, micro_sentiment, overall} → float[batch][classes]
     /// </summary>
     public Dictionary<string, float[][]> Predict(IReadOnlyList<string> texts)
+    {
+        if (texts.Count == 0)
+        {
+            return _session.OutputNames.ToDictionary(n => n, _ => Array.Empty<float[]>());
+        }
+
+        if (texts.Count == 1)
+        {
+            return RunCore(texts);
+        }
+
+        if (_forceSingleRowExecution)
+        {
+            var singleRows = texts.Select(t => RunCore([t])).ToList();
+            return MergeSingleRowOutputs(singleRows);
+        }
+
+        try
+        {
+            return RunCore(texts);
+        }
+        catch (OnnxRuntimeException ex)
+        {
+            _forceSingleRowExecution = true;
+            _logger.LogWarning(
+                ex,
+                "ONNX session rejected batch size {BatchSize}; falling back to single-sample execution.",
+                texts.Count);
+            var singleRows = texts.Select(t => RunCore([t])).ToList();
+            return MergeSingleRowOutputs(singleRows);
+        }
+    }
+
+    private Dictionary<string, float[][]> RunCore(IReadOnlyList<string> texts)
     {
         var (inputIds, attentionMask) = _tokenizer.BatchEncode(texts);
         int batch  = texts.Count;
