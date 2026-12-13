@@ -1,12 +1,19 @@
 import { useState, useMemo } from 'react';
 import {
-  Headset, CheckCircle2, Clock, LayoutGrid, Table2, X,
+  Headset, CheckCircle2, Clock, LayoutGrid, Table2, X, Store, ArrowLeft, ChevronRight,
   CircleAlert, Sparkles, Database, AlertCircle, MessageSquare, Send
 } from 'lucide-react';
 import ticketService from '../services/ticketService';
 import storeService from '../services/storeService';
 import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './TicketsPage.css';
+
+const PLATFORM_STYLE = {
+  SHOPEE: { name: 'Shopee Việt Nam', shortName: 'Shopee', icon: '🛒', color: '#ee4d2d', bg: '#fff1ed' },
+  LAZADA: { name: 'Lazada Việt Nam', shortName: 'Lazada', icon: '🏪', color: '#1d4ed8', bg: '#eff6ff' },
+  TIKI: { name: 'Tiki Việt Nam', shortName: 'Tiki', icon: '📘', color: '#0284c7', bg: '#e0f2fe' },
+  TIKTOK_SHOP: { name: 'TikTok Shop Việt Nam', shortName: 'TikTok Shop', icon: '🎵', color: '#111827', bg: '#f1f5f9' },
+};
 
 const PRIORITY_BADGE = {
   URGENT: 'badge--urgent',
@@ -33,9 +40,49 @@ function getInitial(name) {
   return (name || 'U').charAt(0).toUpperCase();
 }
 
+function getPlatformMeta(code, fallbackName = 'Sàn TMĐT') {
+  const key = String(code || '').toUpperCase();
+  return PLATFORM_STYLE[key] || {
+    name: fallbackName,
+    shortName: key || fallbackName,
+    icon: '🏬',
+    color: '#4f46e5',
+    bg: '#eef2ff',
+  };
+}
+
+function normalizeStore(s) {
+  const code = String(s.platformCode ?? s.platform_code ?? '').toUpperCase();
+  return {
+    id: s.id,
+    storeName: s.storeName ?? s.store_name ?? '',
+    platformCode: code,
+    platformName: s.platformName ?? s.platform_name ?? getPlatformMeta(code).name,
+    storeCodeOnPlatform: s.storeCodeOnPlatform ?? s.store_code_on_platform ?? '',
+    status: String(s.status ?? 'CONNECTED').toUpperCase(),
+  };
+}
+
+function mapStoreStat(s) {
+  return {
+    storeId: s.storeId ?? s.store_id ?? '',
+    storeName: s.storeName ?? s.store_name ?? '',
+    platformCode: String(s.platformCode ?? s.platform_code ?? '').toUpperCase(),
+    totalCount: s.totalCount ?? s.total_count ?? 0,
+    openCount: s.openCount ?? s.open_count ?? 0,
+    inProgressCount: s.inProgressCount ?? s.in_progress_count ?? 0,
+    resolvedCount: s.resolvedCount ?? s.resolved_count ?? 0,
+    closedCount: s.closedCount ?? s.closed_count ?? 0,
+    urgentCount: s.urgentCount ?? s.urgent_count ?? 0,
+    slaBreachedCount: s.slaBreachedCount ?? s.sla_breached_count ?? 0,
+  };
+}
+
 function mapTicketDto(t) {
   return {
     ...t,
+    storeId: t.storeId ?? t.store_id ?? '',
+    platformCode: String(t.platformCode ?? t.platform_code ?? '').toUpperCase(),
     customerName: t.customerName ?? t.customer_name ?? '',
     reviewId: t.reviewId ?? t.review_id ?? null,
     reviewRating: t.reviewRating ?? t.review_rating ?? 0,
@@ -49,7 +96,7 @@ function mapTicketDto(t) {
     dueAt: t.dueAt ?? t.due_at ?? null,
     isSlaBreached: Boolean(t.isSlaBreached ?? t.is_sla_breached),
     escalatedAt: t.escalatedAt ?? t.escalated_at ?? null,
-    aiAnalysis: t.aiAnalysis ?? t.ai_analysis ?? '',
+    aiAnalysis: t.aiAnalysis ?? t.ai_analysis ?? t.customerInsight ?? t.customer_insight ?? '',
   };
 }
 
@@ -70,6 +117,8 @@ export default function TicketsPage() {
   const queryClient = useAppQueryClient();
   const [seeding, setSeeding] = useState(false);
   const [mutationError, setMutationError] = useState('');
+  const [selectedPlatform, setSelectedPlatform] = useState('ALL');
+  const [selectedStoreId, setSelectedStoreId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
@@ -78,24 +127,122 @@ export default function TicketsPage() {
   const [postingComment, setPostingComment] = useState(false);
   const [viewMode, setViewMode] = useState('kanban'); // 'kanban' | 'table'
 
+  const activePlatformParam = !selectedStoreId && selectedPlatform !== 'ALL' ? selectedPlatform : undefined;
+
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 100 }).catch(() => ({ items: [] })),
+  });
+
   const ticketsQuery = useAppQuery({
-    queryKey: ['tickets', statusFilter || ''],
-    queryFn: () => ticketService.getTickets({ pageSize: 100, status: statusFilter || undefined }),
+    queryKey: ['tickets', statusFilter || '', selectedStoreId || '', activePlatformParam || ''],
+    queryFn: () => ticketService.getTickets({
+      pageSize: 100,
+      status: statusFilter || undefined,
+      storeId: selectedStoreId || undefined,
+      platformCode: activePlatformParam,
+    }),
   });
 
   const statsQuery = useAppQuery({
-    queryKey: ['ticket-stats'],
-    queryFn: () => ticketService.getStats().catch(() => null),
+    queryKey: ['ticket-stats', selectedStoreId || '', activePlatformParam || ''],
+    queryFn: () => ticketService.getStats({
+      storeId: selectedStoreId || undefined,
+      platformCode: activePlatformParam,
+    }).catch(() => null),
   });
+
+  const stores = useMemo(
+    () => (Array.isArray(storesQuery.data?.items) ? storesQuery.data.items.map(normalizeStore) : []),
+    [storesQuery.data]
+  );
 
   const tickets = useMemo(
     () => (Array.isArray(ticketsQuery.data?.items) ? ticketsQuery.data.items.map(mapTicketDto) : []),
     [ticketsQuery.data]
   );
+
   const serverStats = statsQuery.data ?? null;
   const loading = ticketsQuery.isLoading;
   const errorMessage = mutationError
     || (ticketsQuery.error ? (ticketsQuery.error?.message || 'Không thể tải danh sách Ticket từ máy chủ.') : '');
+
+  // Map per-store stats from server ByStore (fallback to client ticket aggregation if server didn't send ByStore)
+  const storeStatsById = useMemo(() => {
+    const map = new Map();
+    const rawByStore = serverStats?.by_store ?? serverStats?.byStore ?? [];
+    if (Array.isArray(rawByStore) && rawByStore.length > 0) {
+      rawByStore.map(mapStoreStat).forEach((st) => {
+        if (st.storeId) map.set(st.storeId, st);
+      });
+      return map;
+    }
+    tickets.forEach((t) => {
+      if (!t.storeId) return;
+      if (!map.has(t.storeId)) {
+        map.set(t.storeId, {
+          storeId: t.storeId,
+          storeName: t.storeName,
+          platformCode: t.platformCode,
+          totalCount: 0,
+          openCount: 0,
+          inProgressCount: 0,
+          resolvedCount: 0,
+          closedCount: 0,
+          urgentCount: 0,
+          slaBreachedCount: 0,
+        });
+      }
+      const entry = map.get(t.storeId);
+      entry.totalCount += 1;
+      if (t.status === 'OPEN') entry.openCount += 1;
+      if (t.status === 'IN_PROGRESS') entry.inProgressCount += 1;
+      if (t.status === 'RESOLVED') entry.resolvedCount += 1;
+      if (t.status === 'CLOSED') entry.closedCount += 1;
+      if ((t.priority === 'URGENT' || t.priority === 'HIGH') && t.status !== 'RESOLVED' && t.status !== 'CLOSED') entry.urgentCount += 1;
+      if (t.isSlaBreached) entry.slaBreachedCount += 1;
+    });
+    return map;
+  }, [serverStats, tickets]);
+
+  // Group stores by platform for the Platform Tabs bar
+  const platformGroups = useMemo(() => {
+    const map = new Map();
+    stores.forEach((st) => {
+      const code = st.platformCode || 'OTHER';
+      if (!map.has(code)) {
+        map.set(code, { code, ...getPlatformMeta(code, st.platformName), stores: [], ticketCount: 0, openCount: 0 });
+      }
+      const grp = map.get(code);
+      const stStat = storeStatsById.get(st.id);
+      grp.stores.push(st);
+      grp.ticketCount += stStat?.totalCount ?? 0;
+      grp.openCount += stStat?.openCount ?? 0;
+    });
+    return Array.from(map.values());
+  }, [stores, storeStatsById]);
+
+  const visibleStores = useMemo(() => {
+    const filtered = selectedPlatform === 'ALL'
+      ? stores
+      : stores.filter((st) => st.platformCode === selectedPlatform);
+    return [...filtered].sort((a, b) => {
+      const aOpen = storeStatsById.get(a.id)?.openCount ?? 0;
+      const bOpen = storeStatsById.get(b.id)?.openCount ?? 0;
+      if (bOpen !== aOpen) return bOpen - aOpen;
+      return (storeStatsById.get(b.id)?.totalCount ?? 0) - (storeStatsById.get(a.id)?.totalCount ?? 0);
+    });
+  }, [stores, selectedPlatform, storeStatsById]);
+
+  const selectedStore = useMemo(
+    () => stores.find((s) => s.id === selectedStoreId) || null,
+    [stores, selectedStoreId]
+  );
+
+  const totalAllStoresTickets = useMemo(
+    () => platformGroups.reduce((sum, g) => sum + g.ticketCount, 0),
+    [platformGroups]
+  );
 
   async function loadData() {
     setMutationError('');
@@ -119,6 +266,18 @@ export default function TicketsPage() {
     }
   }
 
+  function handleSelectPlatform(code) {
+    setSelectedPlatform(code);
+    setSelectedStoreId('');
+  }
+
+  function handleSelectStore(store) {
+    setSelectedStoreId(store.id);
+    if (store.platformCode) {
+      setSelectedPlatform(store.platformCode);
+    }
+  }
+
   async function openTicketDetail(ticket) {
     setSelectedTicket(ticket);
     setResolutionNotes(ticket.resolutionNotes || '');
@@ -137,7 +296,7 @@ export default function TicketsPage() {
       }
       if (Array.isArray(commentList)) setComments(commentList);
     } catch {
-      // Keep list item details when offline or fallback mock is active
+      // Keep list item details when offline
     }
   }
 
@@ -179,7 +338,7 @@ export default function TicketsPage() {
       await ticketService.updateStatus(ticketId, newStatus);
       await loadData();
       if (selectedTicket?.id === ticketId) {
-        setSelectedTicket(prev => prev ? { ...prev, status: newStatus } : null);
+        setSelectedTicket((prev) => (prev ? { ...prev, status: newStatus } : null));
       }
     } catch (err) {
       console.error(err);
@@ -187,12 +346,20 @@ export default function TicketsPage() {
     }
   }
 
-  // Calculate live stats from server stats or tickets list
-  const openCount = serverStats?.open_count ?? serverStats?.openCount ?? tickets.filter(t => t.status === 'OPEN').length;
-  const inProgressCount = serverStats?.in_progress_count ?? serverStats?.inProgressCount ?? tickets.filter(t => t.status === 'IN_PROGRESS').length;
-  const resolvedCount = serverStats?.resolved_count ?? serverStats?.resolvedCount ?? tickets.filter(t => t.status === 'RESOLVED').length;
-  const urgentCount = serverStats?.urgent_count ?? serverStats?.urgentCount ?? tickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH').length;
-  const slaBreachedCount = serverStats?.sla_breached_count ?? serverStats?.slaBreachedCount ?? tickets.filter(t => t.isSlaBreached).length;
+  // Filter tickets client-side too (for unit tests where mock returns full list)
+  const scopedTickets = useMemo(() => {
+    return tickets.filter((t) => {
+      if (selectedStoreId && t.storeId && t.storeId !== selectedStoreId) return false;
+      if (!selectedStoreId && selectedPlatform !== 'ALL' && t.platformCode && t.platformCode !== selectedPlatform) return false;
+      return true;
+    });
+  }, [tickets, selectedStoreId, selectedPlatform]);
+
+  const openCount = serverStats?.open_count ?? serverStats?.openCount ?? scopedTickets.filter((t) => t.status === 'OPEN').length;
+  const inProgressCount = serverStats?.in_progress_count ?? serverStats?.inProgressCount ?? scopedTickets.filter((t) => t.status === 'IN_PROGRESS').length;
+  const resolvedCount = serverStats?.resolved_count ?? serverStats?.resolvedCount ?? scopedTickets.filter((t) => t.status === 'RESOLVED').length;
+  const urgentCount = serverStats?.urgent_count ?? serverStats?.urgentCount ?? scopedTickets.filter((t) => t.priority === 'URGENT' || t.priority === 'HIGH').length;
+  const slaBreachedCount = serverStats?.sla_breached_count ?? serverStats?.slaBreachedCount ?? scopedTickets.filter((t) => t.isSlaBreached).length;
 
   const statCards = [
     { key: 'open', label: 'Ticket Đang Mở', value: openCount, cls: 'ticket-stat-card--open' },
@@ -202,8 +369,7 @@ export default function TicketsPage() {
     { key: 'sla', label: 'Vi Phạm SLA', value: slaBreachedCount, cls: 'ticket-stat-card--urgent' },
   ];
 
-  // Group tickets by status for Kanban
-  const filteredTickets = statusFilter ? tickets.filter(t => t.status === statusFilter) : tickets;
+  const filteredTickets = statusFilter ? scopedTickets.filter((t) => t.status === statusFilter) : scopedTickets;
 
   const groupedTickets = {};
   KANBAN_COLUMNS.forEach((col) => { groupedTickets[col.key] = []; });
@@ -212,6 +378,8 @@ export default function TicketsPage() {
     else if (groupedTickets.OPEN) groupedTickets.OPEN.push(t);
   });
 
+  const selectedStorePlatform = selectedStore ? getPlatformMeta(selectedStore.platformCode, selectedStore.platformName) : null;
+
   return (
     <div className="tickets-page">
       {/* Header */}
@@ -219,11 +387,13 @@ export default function TicketsPage() {
         <div>
           <h1 className="tickets-page__title">
             <Headset size={22} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />
-            Hệ thống Ticket CSKH & Khiếu Nại
+            Hệ thống Ticket CSKH & Khiếu Nại theo Sàn / Gian hàng
           </h1>
-          <p className="tickets-page__subtitle">Tự động tạo ticket từ đánh giá tiêu cực · Phân công & theo dõi tiến độ xử lý khiếu nại</p>
+          <p className="tickets-page__subtitle">
+            Phân loại ticket tự động theo từng sàn TMĐT và từng gian hàng · Theo dõi SLA & xử lý khiếu nại tập trung
+          </p>
         </div>
-        {tickets.length === 0 && !loading && (
+        {tickets.length === 0 && stores.length === 0 && !loading && (
           <button type="button" className="btn btn--secondary btn--sm" onClick={handleSeedSampleCatalog} disabled={seeding}>
             <Database size={14} /> {seeding ? 'Đang khởi tạo...' : 'Khởi tạo dữ liệu mẫu'}
           </button>
@@ -242,7 +412,168 @@ export default function TicketsPage() {
         </div>
       )}
 
-      {/* Stats Grid */}
+      {/* Platform Filter Tabs (Tầng 1: Theo từng Sàn TMĐT) */}
+      {platformGroups.length > 0 && (
+        <div className="tickets-platform-tabs" role="tablist" aria-label="Lọc Ticket theo Sàn TMĐT">
+          <button
+            type="button"
+            className={`tickets-platform-tab ${selectedPlatform === 'ALL' && !selectedStoreId ? 'active' : ''}`}
+            style={selectedPlatform === 'ALL' && !selectedStoreId ? { background: '#4f46e5', borderColor: '#4f46e5', color: '#fff' } : undefined}
+            onClick={() => handleSelectPlatform('ALL')}
+          >
+            Tất cả sàn ({stores.length} shop)
+            <span className="tickets-platform-tab__count">{totalAllStoresTickets}</span>
+          </button>
+          {platformGroups.map((grp) => {
+            const active = selectedPlatform === grp.code;
+            return (
+              <button
+                key={grp.code}
+                type="button"
+                className={`tickets-platform-tab ${active ? 'active' : ''}`}
+                style={active ? { background: grp.color, borderColor: grp.color, color: '#fff' } : undefined}
+                onClick={() => handleSelectPlatform(grp.code)}
+              >
+                <span>{grp.icon} {grp.shortName} ({grp.stores.length})</span>
+                <span className="tickets-platform-tab__count">{grp.ticketCount}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Active Shop Drill-down Banner OR Shop Cards Grid (Tầng 2: Theo từng Shop) */}
+      {selectedStore ? (
+        <div className="tickets-active-shop-bar" data-testid="active-shop-banner">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={() => {
+                setSelectedStoreId('');
+                setSelectedPlatform('ALL');
+              }}
+            >
+              <ArrowLeft size={14} /> Tất cả gian hàng
+            </button>
+            <span
+              className="tickets-platform-pill"
+              style={{ background: selectedStorePlatform.bg, color: selectedStorePlatform.color }}
+            >
+              {selectedStorePlatform.icon} {selectedStorePlatform.shortName}
+            </span>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{selectedStore.storeName}</div>
+              <div style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'monospace' }}>{selectedStore.storeCodeOnPlatform}</div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <label htmlFor="quick-switch-shop" style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>Chuyển nhanh shop:</label>
+            <select
+              id="quick-switch-shop"
+              className="customer-risk-select"
+              value={selectedStoreId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                if (!nextId) {
+                  setSelectedStoreId('');
+                  return;
+                }
+                const target = stores.find((s) => s.id === nextId);
+                if (target) handleSelectStore(target);
+              }}
+            >
+              <option value="">-- Tất cả gian hàng --</option>
+              {visibleStores.map((st) => (
+                <option key={st.id} value={st.id}>
+                  [{getPlatformMeta(st.platformCode).shortName}] {st.storeName} ({storeStatsById.get(st.id)?.totalCount ?? 0})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      ) : visibleStores.length > 0 && (
+        <div className="tickets-shop-section">
+          <div className="tickets-shop-section__header">
+            <h2 className="tickets-shop-section__title">
+              <Store size={16} color="#4f46e5" />
+              Chọn Gian hàng để xử lý Ticket ({visibleStores.length} shop)
+            </h2>
+            <span style={{ fontSize: 12, color: '#64748b' }}>
+              Bấm vào từng shop để lọc riêng Kanban &amp; Bảng khiếu nại của shop đó
+            </span>
+          </div>
+
+          <div className="tickets-shop-grid">
+            {visibleStores.map((st) => {
+              const pMeta = getPlatformMeta(st.platformCode, st.platformName);
+              const stStat = storeStatsById.get(st.id) || {
+                totalCount: 0, openCount: 0, inProgressCount: 0, resolvedCount: 0, urgentCount: 0, slaBreachedCount: 0,
+              };
+              return (
+                <div
+                  key={st.id}
+                  data-testid={`ticket-shop-card-${st.id}`}
+                  className="tickets-shop-card"
+                  onClick={() => handleSelectStore(st)}
+                >
+                  <div className="tickets-shop-card__top">
+                    <span className="tickets-platform-pill" style={{ background: pMeta.bg, color: pMeta.color }}>
+                      {pMeta.icon} {pMeta.shortName}
+                    </span>
+                    <span
+                      className="tickets-platform-pill"
+                      style={{
+                        background: stStat.openCount > 0 ? '#fef2f2' : '#f1f5f9',
+                        color: stStat.openCount > 0 ? '#dc2626' : '#475569',
+                      }}
+                    >
+                      {stStat.totalCount} ticket
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ width: 34, height: 34, borderRadius: 9, background: pMeta.bg, color: pMeta.color, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+                      <Store size={16} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <h3 className="tickets-shop-card__name">{st.storeName}</h3>
+                      <div className="tickets-shop-card__code">{st.storeCodeOnPlatform}</div>
+                    </div>
+                  </div>
+
+                  <div className="tickets-shop-card__metrics">
+                    <div className="tickets-shop-metric">
+                      <span className="tickets-shop-metric__val" style={{ color: '#ef4444' }}>{stStat.openCount}</span>
+                      <span className="tickets-shop-metric__lbl">Đang mở</span>
+                    </div>
+                    <div className="tickets-shop-metric">
+                      <span className="tickets-shop-metric__val" style={{ color: '#f59e0b' }}>{stStat.inProgressCount}</span>
+                      <span className="tickets-shop-metric__lbl">Đang xử lý</span>
+                    </div>
+                    <div className="tickets-shop-metric">
+                      <span className="tickets-shop-metric__val" style={{ color: '#10b981' }}>{stStat.resolvedCount}</span>
+                      <span className="tickets-shop-metric__lbl">Đã xong</span>
+                    </div>
+                  </div>
+
+                  <div className="tickets-shop-card__footer">
+                    <span style={{ color: stStat.urgentCount > 0 ? '#7c3aed' : '#64748b', fontWeight: 600 }}>
+                      {stStat.urgentCount > 0 ? `🔥 ${stStat.urgentCount} ưu tiên gấp` : 'Ổn định'}
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, color: '#4f46e5', fontWeight: 700 }}>
+                      Xem ticket <ChevronRight size={14} />
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Stats Grid (tự động cập nhật theo Sàn / Shop đang chọn) */}
       <div className="tickets-stats stagger-children">
         {statCards.map((s) => (
           <div key={s.key} className={`ticket-stat-card ${s.cls}`}>
@@ -256,7 +587,7 @@ export default function TicketsPage() {
       <div className="tickets-toolbar">
         <div className="tickets-toolbar__filters">
           {['', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((f) => {
-            const count = f ? tickets.filter(t => t.status === f).length : tickets.length;
+            const count = f ? scopedTickets.filter((t) => t.status === f).length : scopedTickets.length;
             return (
               <button
                 key={f || 'all'}
@@ -302,42 +633,57 @@ export default function TicketsPage() {
                       Không có ticket
                     </div>
                   ) : (
-                    items.map((t, idx) => (
-                      <div
-                        key={t.id}
-                        className="kanban-card"
-                        style={{ animationDelay: `${idx * 40}ms` }}
-                        onClick={() => openTicketDetail(t)}
-                      >
-                        <div className="kanban-card__priority">
-                          <span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span>
-                          {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status) && (
-                            <span
-                              className={`badge ${t.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`}
-                              style={{ fontSize: 10 }}
-                            >
-                              {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status)}
-                            </span>
+                    items.map((t, idx) => {
+                      const pMeta = t.platformCode ? getPlatformMeta(t.platformCode) : null;
+                      return (
+                        <div
+                          key={t.id}
+                          className="kanban-card"
+                          style={{ animationDelay: `${idx * 30}ms` }}
+                          onClick={() => openTicketDetail(t)}
+                        >
+                          <div className="kanban-card__priority" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                            <span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span>
+                            {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status) && (
+                              <span
+                                className={`badge ${t.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`}
+                                style={{ fontSize: 10 }}
+                              >
+                                {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status)}
+                              </span>
+                            )}
+                            {pMeta && (
+                              <span
+                                className="tickets-platform-pill"
+                                style={{ background: pMeta.bg, color: pMeta.color, fontSize: 10, padding: '1px 6px' }}
+                              >
+                                {pMeta.icon} {pMeta.shortName}
+                              </span>
+                            )}
+                          </div>
+                          {t.storeName && (
+                            <div style={{ fontSize: 11, color: '#475569', fontWeight: 700, marginBottom: 4 }}>
+                              🏬 {t.storeName}
+                            </div>
                           )}
-                          <span style={{ fontSize: 11, color: 'var(--surface-500)', fontWeight: 600 }}>{t.storeName}</span>
+                          <div className="kanban-card__comment">
+                            <span style={{ color: '#f59e0b', fontWeight: 700, marginRight: 4 }}>{'⭐'.repeat(t.reviewRating || 0)}</span>
+                            &quot;{t.reviewComment || 'Không có nội dung'}&quot;
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--surface-500)', marginBottom: 8 }}>
+                            📦 {t.productName || 'Sản phẩm'}
+                          </div>
+                          <div className="kanban-card__footer">
+                            <span style={{ fontWeight: 600, color: 'var(--surface-800)' }}>👤 {t.customerName || 'Khách hàng'}</span>
+                            {t.assignedToName ? (
+                              <span className="kanban-card__avatar" title={t.assignedToName}>{getInitial(t.assignedToName)}</span>
+                            ) : (
+                              <span style={{ fontSize: 11, color: 'var(--surface-400)' }}>Chưa gán</span>
+                            )}
+                          </div>
                         </div>
-                        <div className="kanban-card__comment">
-                          <span style={{ color: '#f59e0b', fontWeight: 700, marginRight: 4 }}>{'⭐'.repeat(t.reviewRating || 0)}</span>
-                          "{t.reviewComment || 'Không có nội dung'}"
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--surface-500)', marginBottom: 8 }}>
-                          📦 {t.productName || 'Sản phẩm'}
-                        </div>
-                        <div className="kanban-card__footer">
-                          <span style={{ fontWeight: 600, color: 'var(--surface-800)' }}>👤 {t.customerName || 'Khách hàng'}</span>
-                          {t.assignedToName ? (
-                            <span className="kanban-card__avatar" title={t.assignedToName}>{getInitial(t.assignedToName)}</span>
-                          ) : (
-                            <span style={{ fontSize: 11, color: 'var(--surface-400)' }}>Chưa gán</span>
-                          )}
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -351,7 +697,7 @@ export default function TicketsPage() {
             <thead>
               <tr>
                 <th>Khách hàng</th>
-                <th>Sản phẩm & Gian hàng</th>
+                <th>Sàn · Gian hàng &amp; Sản phẩm</th>
                 <th>Nội dung Đánh giá</th>
                 <th>Mức ưu tiên</th>
                 <th>Trạng thái</th>
@@ -363,48 +709,58 @@ export default function TicketsPage() {
               {filteredTickets.length === 0 ? (
                 <tr><td colSpan={7}><div className="empty-state">Không có ticket nào.</div></td></tr>
               ) : (
-                filteredTickets.map((t) => (
-                  <tr key={t.id} onClick={() => openTicketDetail(t)} style={{ cursor: 'pointer' }}>
-                    <td className="tickets-table__customer">{t.customerName || 'Khách hàng'}</td>
-                    <td>
-                      <div style={{ fontWeight: 600, color: 'var(--surface-900)' }}>{t.productName}</div>
-                      <div style={{ fontSize: 11, color: 'var(--surface-400)' }}>{t.storeName}</div>
-                    </td>
-                    <td className="tickets-table__comment">
-                      <span style={{ color: '#f59e0b', fontWeight: 700, marginRight: 4 }}>{'⭐'.repeat(t.reviewRating || 0)}</span>
-                      "{t.reviewComment}"
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                        <span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span>
-                        {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status) && (
-                          <span className={`badge ${t.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`} style={{ fontSize: 10 }}>
-                            {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status)}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td>
-                      <select 
-                        className="customer-risk-select"
-                        value={t.status}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => handleStatusChange(t.id, e.target.value, e)}
-                      >
-                        <option value="OPEN">OPEN (Đang mở)</option>
-                        <option value="IN_PROGRESS">IN_PROGRESS (Đang xử lý)</option>
-                        <option value="RESOLVED">RESOLVED (Đã giải quyết)</option>
-                        <option value="CLOSED">CLOSED (Đã đóng)</option>
-                      </select>
-                    </td>
-                    <td style={{ color: t.assignedToName ? 'var(--surface-700)' : 'var(--surface-400)', fontWeight: 600 }}>
-                      {t.assignedToName || 'Chưa gán'}
-                    </td>
-                    <td className="tickets-table__actions" onClick={(e) => e.stopPropagation()}>
-                      <button className="btn btn--primary btn--sm" onClick={() => openTicketDetail(t)}>Xử lý Ticket</button>
-                    </td>
-                  </tr>
-                ))
+                filteredTickets.map((t) => {
+                  const pMeta = t.platformCode ? getPlatformMeta(t.platformCode) : null;
+                  return (
+                    <tr key={t.id} onClick={() => openTicketDetail(t)} style={{ cursor: 'pointer' }}>
+                      <td className="tickets-table__customer">{t.customerName || 'Khách hàng'}</td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
+                          {pMeta && (
+                            <span className="tickets-platform-pill" style={{ background: pMeta.bg, color: pMeta.color, fontSize: 10 }}>
+                              {pMeta.icon} {pMeta.shortName}
+                            </span>
+                          )}
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: '#334155' }}>{t.storeName}</span>
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--surface-600)' }}>{t.productName || 'Sản phẩm'}</div>
+                      </td>
+                      <td className="tickets-table__comment">
+                        <span style={{ color: '#f59e0b', fontWeight: 700, marginRight: 4 }}>{'⭐'.repeat(t.reviewRating || 0)}</span>
+                        &quot;{t.reviewComment}&quot;
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                          <span className={`badge ${PRIORITY_BADGE[t.priority] || 'badge--muted'}`}>{t.priority}</span>
+                          {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status) && (
+                            <span className={`badge ${t.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`} style={{ fontSize: 10 }}>
+                              {formatSlaCountdown(t.dueAt, t.isSlaBreached, t.status)}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <select
+                          className="customer-risk-select"
+                          value={t.status}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => handleStatusChange(t.id, e.target.value, e)}
+                        >
+                          <option value="OPEN">OPEN (Đang mở)</option>
+                          <option value="IN_PROGRESS">IN_PROGRESS (Đang xử lý)</option>
+                          <option value="RESOLVED">RESOLVED (Đã giải quyết)</option>
+                          <option value="CLOSED">CLOSED (Đã đóng)</option>
+                        </select>
+                      </td>
+                      <td style={{ color: t.assignedToName ? 'var(--surface-700)' : 'var(--surface-400)', fontWeight: 600 }}>
+                        {t.assignedToName || 'Chưa gán'}
+                      </td>
+                      <td className="tickets-table__actions" onClick={(e) => e.stopPropagation()}>
+                        <button className="btn btn--primary btn--sm" onClick={() => openTicketDetail(t)}>Xử lý Ticket</button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -414,11 +770,11 @@ export default function TicketsPage() {
       {/* Resolve Modal */}
       {selectedTicket && (
         <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setSelectedTicket(null)}>
-          <div className="modal-content animate-scale-in" style={{ maxWidth: 540 }}>
+          <div className="modal-content animate-scale-in" style={{ maxWidth: 560 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: 'var(--surface-900)' }}>
                 <Headset size={18} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8, color: 'var(--brand-600)' }} />
-                Chi Tiết & Xử Lý Ticket CSKH #{selectedTicket.id}
+                Chi Tiết &amp; Xử Lý Ticket CSKH #{selectedTicket.id}
               </h3>
               <button className="review-detail__close" onClick={() => setSelectedTicket(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--surface-400)', padding: 4 }}>
                 <X size={18} />
@@ -426,9 +782,20 @@ export default function TicketsPage() {
             </div>
 
             <div className="resolve-modal__review" style={{ background: 'var(--surface-50)', padding: 14, borderRadius: 'var(--radius-md)', border: '1px solid var(--surface-200)', marginBottom: 16 }}>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <span className={`badge ${PRIORITY_BADGE[selectedTicket.priority] || 'badge--muted'}`}>{selectedTicket.priority}</span>
                 <span className={`badge ${STATUS_BADGE[selectedTicket.status] || 'badge--muted'}`}>{selectedTicket.status}</span>
+                {selectedTicket.platformCode && (
+                  <span
+                    className="tickets-platform-pill"
+                    style={{
+                      background: getPlatformMeta(selectedTicket.platformCode).bg,
+                      color: getPlatformMeta(selectedTicket.platformCode).color,
+                    }}
+                  >
+                    {getPlatformMeta(selectedTicket.platformCode).icon} {getPlatformMeta(selectedTicket.platformCode).shortName}
+                  </span>
+                )}
                 {formatSlaCountdown(selectedTicket.dueAt, selectedTicket.isSlaBreached, selectedTicket.status) && (
                   <span className={`badge ${selectedTicket.isSlaBreached ? 'badge--urgent' : 'badge--muted'}`}>
                     {formatSlaCountdown(selectedTicket.dueAt, selectedTicket.isSlaBreached, selectedTicket.status)}
@@ -439,7 +806,7 @@ export default function TicketsPage() {
                     Đã leo thang SLA
                   </span>
                 )}
-                <span style={{ fontSize: 12, color: 'var(--surface-500)', alignSelf: 'center', fontWeight: 600 }}>🏬 {selectedTicket.storeName}</span>
+                <span style={{ fontSize: 12, color: 'var(--surface-600)', fontWeight: 700 }}>🏬 {selectedTicket.storeName}</span>
               </div>
               {selectedTicket.dueAt && (
                 <div style={{ fontSize: 12, color: 'var(--surface-500)', marginBottom: 4 }}>
@@ -447,11 +814,11 @@ export default function TicketsPage() {
                 </div>
               )}
               <div style={{ fontSize: 13, color: 'var(--surface-800)', marginBottom: 4 }}>
-                Khách hàng: <strong>{selectedTicket.customerName}</strong> · Sản phẩm: <strong>{selectedTicket.productName}</strong>
+                Khách hàng: <strong>{selectedTicket.customerName}</strong> · Sản phẩm: <strong>{selectedTicket.productName || 'Sản phẩm'}</strong>
               </div>
               <div style={{ marginTop: 6, fontSize: 13, fontStyle: 'italic', color: 'var(--surface-700)', background: '#fff', padding: 10, borderRadius: 'var(--radius-sm)', border: '1px solid var(--surface-200)' }}>
                 <span style={{ color: '#f59e0b', fontWeight: 700, marginRight: 6 }}>{'⭐'.repeat(selectedTicket.reviewRating || 0)}</span>
-                "{selectedTicket.reviewComment}"
+                &quot;{selectedTicket.reviewComment}&quot;
               </div>
               {selectedTicket.aiAnalysis && (
                 <div style={{ marginTop: 10, fontSize: 12, color: '#3730a3', background: '#e0e7ff', padding: 8, borderRadius: 'var(--radius-sm)' }}>
@@ -495,7 +862,7 @@ export default function TicketsPage() {
               <div className="tpl-form__actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                 <button type="button" className="btn btn--secondary" onClick={() => setSelectedTicket(null)}>Đóng</button>
                 <button type="submit" className="btn btn--primary">
-                  <CheckCircle2 size={14} /> Xử lý & Đánh dấu Đã giải quyết
+                  <CheckCircle2 size={14} /> Xử lý &amp; Đánh dấu Đã giải quyết
                 </button>
               </div>
             </form>

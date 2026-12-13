@@ -7,7 +7,7 @@ export const ticketService = {
   assignTicket: (id, userId) => apiClient.put(`/api/v1/tickets/${id}/assign`, { user_id: userId }),
   updateStatus: (id, status) => apiClient.put(`/api/v1/tickets/${id}/status`, { status }),
   resolveTicket: (id, resolutionNotes) => apiClient.put(`/api/v1/tickets/${id}/resolve`, { resolution_notes: resolutionNotes }),
-  getStats: () => apiClient.get('/api/v1/tickets/stats'),
+  getStats: (params = {}) => apiClient.get(`/api/v1/tickets/stats${buildQuery(params)}`),
   getComments: (id) => apiClient.get(`/api/v1/tickets/${id}/comments`),
   addComment: (id, payload) => apiClient.post(`/api/v1/tickets/${id}/comments`, payload),
 };

@@ -73,7 +73,8 @@ public class CoreSyncReviewLookupService(CoreSyncDbContext db) : IReviewLookupCo
                 r.Status,
                 r.Customer != null ? r.Customer.DisplayName : null,
                 r.Product != null ? r.Product.Name : null,
-                r.Store != null ? r.Store.StoreName : null))
+                r.Store != null ? r.Store.StoreName : null,
+                r.Store != null && r.Store.Platform != null ? r.Store.Platform.Code : null))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -98,7 +99,8 @@ public class CoreSyncReviewLookupService(CoreSyncDbContext db) : IReviewLookupCo
                 r.Status,
                 r.Customer != null ? r.Customer.DisplayName : null,
                 r.Product != null ? r.Product.Name : null,
-                r.Store != null ? r.Store.StoreName : null))
+                r.Store != null ? r.Store.StoreName : null,
+                r.Store != null && r.Store.Platform != null ? r.Store.Platform.Code : null))
             .ToDictionaryAsync(r => r.ReviewId, cancellationToken);
     }
 
