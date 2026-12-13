@@ -513,4 +513,37 @@ public class TicketWorkflowTests
         Assert.Equal("HIGEN Gear Store", item.StoreName);
         Assert.Equal(0, context.StoreLookup.GetByIdsCalls);
     }
+
+    [Fact]
+    public async Task GetTicketsAndStats_FilterByPlatformAndStore_ReturnsScopedResultsAndByStoreBreakdown()
+    {
+        using var context = new EngagementTestContext();
+        var shopeeStoreId = Guid.NewGuid();
+        var lazadaStoreId = Guid.NewGuid();
+        var rv1 = Guid.NewGuid();
+        var rv2 = Guid.NewGuid();
+
+        context.StoreLookup.Stores[shopeeStoreId] = new StoreContractDto(shopeeStoreId, "HIGEN Shopee", 1, "SHOPEE", "CONNECTED");
+        context.StoreLookup.Stores[lazadaStoreId] = new StoreContractDto(lazadaStoreId, "TechZone Lazada", 2, "LAZADA", "CONNECTED");
+        context.ReviewLookup.Reviews[rv1] = new ReviewContractDto(rv1, shopeeStoreId, 1, "Hỏng pin", DateTimeOffset.UtcNow, "ANALYZED", "Khách A", "Tai nghe Air", "HIGEN Shopee", "SHOPEE");
+        context.ReviewLookup.Reviews[rv2] = new ReviewContractDto(rv2, lazadaStoreId, 2, "Phím kẹt", DateTimeOffset.UtcNow, "ANALYZED", "Khách B", "Bàn phím cơ", "TechZone Lazada", "LAZADA");
+
+        context.DbContext.Tickets.AddRange(
+            new Ticket { Id = Guid.NewGuid(), ReviewId = rv1, StoreId = shopeeStoreId, Title = "T-Shopee", Priority = "URGENT", Status = "OPEN" },
+            new Ticket { Id = Guid.NewGuid(), ReviewId = rv2, StoreId = lazadaStoreId, Title = "T-Lazada", Priority = "HIGH", Status = "RESOLVED" }
+        );
+        await context.DbContext.SaveChangesAsync();
+
+        var shopeePage = await context.TicketService.GetTicketsAsync(1, 20, null, null, null, storeId: null, platformCode: "SHOPEE");
+        var shopeeTicket = Assert.Single(shopeePage.Items);
+        Assert.Equal(shopeeStoreId, shopeeTicket.StoreId);
+        Assert.Equal("SHOPEE", shopeeTicket.PlatformCode);
+        Assert.Equal("Tai nghe Air", shopeeTicket.ProductName);
+
+        var lazadaStats = await context.TicketService.GetTicketStatsAsync(storeId: lazadaStoreId);
+        Assert.Equal(1, lazadaStats.TotalCount);
+        Assert.Equal(1, lazadaStats.ResolvedCount);
+        Assert.Equal(0, lazadaStats.OpenCount);
+        Assert.Equal(2, lazadaStats.ByStore.Count);
+    }
 }

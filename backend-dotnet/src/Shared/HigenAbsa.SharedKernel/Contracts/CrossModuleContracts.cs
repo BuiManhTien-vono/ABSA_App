@@ -72,7 +72,8 @@ public sealed record ReviewContractDto(
     string Status,
     string? CustomerName = null,
     string? ProductName = null,
-    string? StoreName = null);
+    string? StoreName = null,
+    string? PlatformCode = null);
 
 public interface IReviewLookupContract
 {

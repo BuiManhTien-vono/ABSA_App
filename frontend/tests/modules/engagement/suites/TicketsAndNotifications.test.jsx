@@ -124,6 +124,94 @@ describe('Engagement Module - Tickets & Notifications', () => {
     expect(screen.queryByText(/Phạm Thị Hoa/)).not.toBeInTheDocument();
   });
 
+  it('[TC-FE-ENG-07] TicketsPage groups by platform tabs and drills down into a specific shop', async () => {
+    const shopeeStoreId = 'st-shopee-1';
+    const lazadaStoreId = 'st-lazada-1';
+    const stores = [
+      { id: shopeeStoreId, store_name: 'HIGEN Official Shopee', platform_code: 'SHOPEE', store_code_on_platform: 'SP-01', status: 'CONNECTED' },
+      { id: lazadaStoreId, store_name: 'TechZone Lazada Flagship', platform_code: 'LAZADA', store_code_on_platform: 'LZ-01', status: 'CONNECTED' },
+    ];
+    const allTickets = [
+      {
+        id: 'tk-sp-1',
+        review_id: 'rv-1',
+        store_id: shopeeStoreId,
+        store_name: 'HIGEN Official Shopee',
+        platform_code: 'SHOPEE',
+        product_name: 'Tai nghe HIGEN Air',
+        customer_name: 'Nguyễn Minh A',
+        review_rating: 1,
+        review_comment: 'Tai nghe lỗi bên trái',
+        priority: 'URGENT',
+        status: 'OPEN',
+      },
+      {
+        id: 'tk-lz-1',
+        review_id: 'rv-2',
+        store_id: lazadaStoreId,
+        store_name: 'TechZone Lazada Flagship',
+        platform_code: 'LAZADA',
+        product_name: 'Bàn phím cơ TZ-75',
+        customer_name: 'Lê Hoàng B',
+        review_rating: 2,
+        review_comment: 'Phím bị liệt nút Space',
+        priority: 'HIGH',
+        status: 'OPEN',
+      },
+    ];
+    const statsPayload = {
+      open_count: 2,
+      in_progress_count: 0,
+      resolved_count: 0,
+      urgent_count: 2,
+      sla_breached_count: 0,
+      by_store: [
+        { store_id: shopeeStoreId, store_name: 'HIGEN Official Shopee', platform_code: 'SHOPEE', total_count: 1, open_count: 1, in_progress_count: 0, resolved_count: 0, urgent_count: 1, sla_breached_count: 0 },
+        { store_id: lazadaStoreId, store_name: 'TechZone Lazada Flagship', platform_code: 'LAZADA', total_count: 1, open_count: 1, in_progress_count: 0, resolved_count: 0, urgent_count: 1, sla_breached_count: 0 },
+      ],
+    };
+
+    const fetchMock = mockFetchRouter((url) => {
+      const target = String(url);
+      if (target.includes('/api/v1/stores')) {
+        return createJsonResponse({ items: stores, totalCount: 2 });
+      }
+      if (target.includes('/api/v1/tickets/stats')) {
+        return createJsonResponse(statsPayload);
+      }
+      if (target.includes('/api/v1/tickets')) {
+        if (target.includes(`storeId=${shopeeStoreId}`)) {
+          return createJsonResponse({ items: [allTickets[0]], totalCount: 1 });
+        }
+        return createJsonResponse({ items: allTickets, totalCount: 2 });
+      }
+      return createJsonResponse({});
+    });
+
+    renderWithEngagementRouter(<TicketsPage />);
+
+    // Platform tabs & both shop cards appear
+    expect(await screen.findByTestId(`ticket-shop-card-${shopeeStoreId}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`ticket-shop-card-${lazadaStoreId}`)).toBeInTheDocument();
+
+    // Click Shopee shop card -> drills down to that shop only
+    fireEvent.click(screen.getByTestId(`ticket-shop-card-${shopeeStoreId}`));
+
+    expect(await screen.findByTestId('active-shop-banner')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining(`storeId=${shopeeStoreId}`),
+        expect.anything()
+      );
+    });
+    expect(screen.getByText(/Tai nghe HIGEN Air/)).toBeInTheDocument();
+    expect(screen.queryByText(/Bàn phím cơ TZ-75/)).not.toBeInTheDocument();
+
+    // Click back button -> returns to all shops grid
+    fireEvent.click(screen.getByRole('button', { name: /Tất cả gian hàng/i }));
+    expect(await screen.findByTestId(`ticket-shop-card-${lazadaStoreId}`)).toBeInTheDocument();
+  });
+
   it('[TC-FE-ENG-04] notificationService.syncFromServer fetches notifications and marks read via API', async () => {
     sessionStorage.setItem('absa_token', 'fake-token-123');
     const notifId = '11111111-1111-1111-1111-111111111111';

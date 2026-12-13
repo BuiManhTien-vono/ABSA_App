@@ -20,9 +20,11 @@ public class TicketController(ITicketService ticketService) : ControllerBase
         [FromQuery] int pageSize = 20,
         [FromQuery] string? status = null,
         [FromQuery] string? priority = null,
-        [FromQuery] Guid? assignedToUserId = null)
+        [FromQuery] Guid? assignedToUserId = null,
+        [FromQuery] Guid? storeId = null,
+        [FromQuery] string? platformCode = null)
     {
-        var result = await ticketService.GetTicketsAsync(page, pageSize, status, priority, assignedToUserId);
+        var result = await ticketService.GetTicketsAsync(page, pageSize, status, priority, assignedToUserId, storeId, platformCode);
         return Ok(result);
     }
 
@@ -93,9 +95,11 @@ public class TicketController(ITicketService ticketService) : ControllerBase
 
     [HttpGet("stats")]
     [ProducesResponseType(typeof(TicketStatsDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetTicketStats()
+    public async Task<IActionResult> GetTicketStats(
+        [FromQuery] Guid? storeId = null,
+        [FromQuery] string? platformCode = null)
     {
-        var stats = await ticketService.GetTicketStatsAsync();
+        var stats = await ticketService.GetTicketStatsAsync(storeId, platformCode);
         return Ok(stats);
     }
 
