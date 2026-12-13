@@ -1,0 +1,144 @@
+# =============================================================================
+# HIGEN-ABSA — Ultra-Lean Co-Hosted VPS Docker Compose
+# Tối ưu chạy song song trên VPS 3 vCPU / 4 GB RAM / 30 GB SSD (~1.2–1.5 GB RAM):
+# - Chỉ 3 container nền: SQL Server Express (800MB cap), Backend (.NET 10 + ONNX INT8
+#   in-process + MemoryCache + Outbox), Frontend Nginx (cổng FRONTEND_PORT=8080).
+# - Cô lập hoàn toàn SQL Server & Backend trong mạng nội bộ Docker (không xung đột cổng).
+# =============================================================================
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: higen-sqlserver
+    restart: unless-stopped
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_PID=Express
+      - MSSQL_MEMORY_LIMIT_MB=800
+      - MSSQL_SA_PASSWORD=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is required}
+    volumes:
+      - mssql_data:/var/opt/mssql
+    mem_limit: 1150m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 25s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: higen-db-init
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      - MSSQL_SA_PASSWORD=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is required}
+    volumes:
+      - ./backend-dotnet/database/01_init_schemas_and_tables.sql:/init.sql:ro
+    command: >
+      bash -c "
+        echo 'Dang khoi tao schema HigenAbsaDb...'
+        for i in {1..30}; do
+          (/opt/mssql-tools18/bin/sqlcmd -I -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -i /init.sql || /opt/mssql-tools/bin/sqlcmd -I -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -i /init.sql) && echo 'Khoi tao HigenAbsaDb thanh cong!' && exit 0 || sleep 2
+        done
+        echo 'Loi ket noi khoi tao DB'
+        exit 1
+      "
+    restart: "no"
+
+  backend:
+    build:
+      context: ./backend-dotnet
+      dockerfile: Dockerfile
+    image: higen-backend:vps
+    container_name: higen-backend
+    restart: unless-stopped
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=HigenAbsaDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;MultipleActiveResultSets=true;
+      - ConnectionStrings__Redis=
+      - Messaging__UseRabbitMq=false
+      - Messaging__UseOutbox=true
+      - Messaging__DisableLocalInferenceConsumer=false
+      - Messaging__EnableOutboxRelay=true
+      - Jwt__SecretKey=${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}
+      - Cors__AllowedOrigins__0=${CORS_ALLOWED_ORIGIN_0:-http://localhost:8080}
+      - Cors__AllowedOrigins__1=${CORS_ALLOWED_ORIGIN_1:-http://127.0.0.1:8080}
+      - Absa__ModelDir=/app/models
+      - Absa__BatchSize=4
+      - Absa__IntraOpNumThreads=2
+      - Absa__InterOpNumThreads=1
+      - Absa__MaxConcurrency=1
+      - Absa__PreferQuantizedInt8=true
+      - Lazada__AppKey=${LAZADA_APP_KEY:-}
+      - Lazada__AppSecret=${LAZADA_APP_SECRET:-}
+      - Lazada__CallbackUrl=${LAZADA_CALLBACK_URL:-}
+      - LlmReply__Enabled=${LLM_REPLY_ENABLED:-false}
+      - LlmReply__Provider=${LLM_REPLY_PROVIDER:-Gemini}
+      - LlmReply__ApiKey=${LLM_REPLY_API_KEY:-}
+      - LlmReply__Model=${LLM_REPLY_MODEL:-gemini-2.0-flash}
+      - LlmReply__BaseUrl=${LLM_REPLY_BASE_URL:-}
+      - Smtp__Host=${SMTP_HOST:-}
+      - Smtp__Port=${SMTP_PORT:-587}
+      - Smtp__Username=${SMTP_USERNAME:-}
+      - Smtp__Password=${SMTP_PASSWORD:-}
+      - Smtp__FromEmail=${SMTP_FROM_EMAIL:-noreply@higen-absa.local}
+      - Smtp__FromName=${SMTP_FROM_NAME:-HIGEN-ABSA BI}
+      - Smtp__UseSsl=${SMTP_USE_SSL:-true}
+      - Reporting__WeeklyDigest__Enabled=${WEEKLY_DIGEST_ENABLED:-false}
+      - Reporting__WeeklyDigest__DayOfWeek=${WEEKLY_DIGEST_DAY_OF_WEEK:-Monday}
+      - Reporting__WeeklyDigest__Hour=${WEEKLY_DIGEST_HOUR:-8}
+      - Reporting__WeeklyDigest__Minute=${WEEKLY_DIGEST_MINUTE:-0}
+      - Reporting__WeeklyDigest__RecipientEmails__0=${WEEKLY_DIGEST_RECIPIENT_0:-}
+    volumes:
+      - ./ai-service/models/visobert_absa_v8:/app/models:ro
+      - dataprotection_keys:/home/app/.aspnet/DataProtection-Keys
+    mem_limit: 1100m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  higen-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ""
+        NGINX_CONF: ${NGINX_CONF:-nginx.conf}
+    image: higen-frontend:vps
+    container_name: higen-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      default:
+      higen_gateway_bridge:
+        aliases:
+          - higen-absa-web
+    mem_limit: 96m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  higen_gateway_bridge:
+    external: true
+
+volumes:
+  mssql_data:
+  dataprotection_keys:
