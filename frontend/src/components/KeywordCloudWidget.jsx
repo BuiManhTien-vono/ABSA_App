@@ -4,7 +4,7 @@ import { Cloud, AlertTriangle, Sparkles } from 'lucide-react';
 import reportService from '../services/reportService';
 import './KeywordCloudWidget.css';
 
-export default function KeywordCloudWidget({ storeId = '' }) {
+export default function KeywordCloudWidget({ storeId = '', platformCode = '', dateFrom = '' }) {
   const navigate = useNavigate();
   const [sentiment, setSentiment] = useState('NEG');
   const [keywords, setKeywords] = useState([]);
@@ -16,6 +16,8 @@ export default function KeywordCloudWidget({ storeId = '' }) {
     reportService
       .getKeywords({
         storeId: storeId || undefined,
+        platformCode: platformCode || undefined,
+        from: dateFrom || undefined,
         sentiment,
         top: 30,
       })
@@ -34,7 +36,7 @@ export default function KeywordCloudWidget({ storeId = '' }) {
     return () => {
       active = false;
     };
-  }, [storeId, sentiment]);
+  }, [storeId, platformCode, dateFrom, sentiment]);
 
   const maxCount = keywords.reduce((m, k) => Math.max(m, k.occurrence_count ?? k.occurrenceCount ?? 1), 1);
 

@@ -10,6 +10,8 @@ import responseService from '../services/responseService';
 import storeService from '../services/storeService';
 import inferenceService from '../services/inferenceService';
 import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
+import { useGlobalFilter } from '../context/GlobalFilterContext';
+import PlatformStoreFilter, { PlatformBadge, normalizePlatformStore } from '../components/common/PlatformStoreFilter';
 import './ReviewFeedPage.css';
 
 const SENTIMENT_MAP = {
@@ -54,7 +56,9 @@ export default function ReviewFeedPage() {
   const [responseHistory, setResponseHistory] = useState([]);
 
   // Stores list for multi-shop filtering
+  const { activePlatformCodes, isWithinPeriod } = useGlobalFilter();
   const [searchParams] = useSearchParams();
+  const [selectedPlatform, setSelectedPlatform] = useState('ALL');
   const [storeId, setStoreId] = useState(() => searchParams.get('storeId') || '');
 
   // Filters
@@ -121,13 +125,29 @@ export default function ReviewFeedPage() {
   });
 
   const storesList = useMemo(
-    () => (storesQuery.data?.items || []).map((s) => ({
-      id: s.id,
-      storeName: s.storeName ?? s.store_name ?? 'Cửa hàng API',
-      platformName: s.platformName ?? s.platform_name ?? 'API',
-    })),
-    [storesQuery.data]
+    () => (storesQuery.data?.items || [])
+      .map(normalizePlatformStore)
+      .filter((s) => !s.platformCode || activePlatformCodes.has(s.platformCode)),
+    [storesQuery.data, activePlatformCodes]
   );
+
+  const activeStoreIds = useMemo(
+    () => new Set(storesList.map((s) => s.id)),
+    [storesList]
+  );
+  const activeStoreNames = useMemo(
+    () => new Set(storesList.map((s) => s.storeName)),
+    [storesList]
+  );
+
+  const platformStores = useMemo(() => {
+    if (selectedPlatform === 'ALL') return null;
+    const matched = storesList.filter((s) => (s.platformCode || 'OTHER') === selectedPlatform);
+    return {
+      ids: new Set(matched.map((s) => s.id)),
+      names: new Set(matched.map((s) => s.storeName)),
+    };
+  }, [storesList, selectedPlatform]);
 
   const responseTemplates = useMemo(() => {
     const raw = Array.isArray(templatesQuery.data?.items) ? templatesQuery.data.items : [];
@@ -139,7 +159,23 @@ export default function ReviewFeedPage() {
     }));
   }, [templatesQuery.data]);
 
-  const allReviews = useMemo(() => reviewsQuery.data ?? [], [reviewsQuery.data]);
+  const allReviews = useMemo(() => {
+    const raw = (reviewsQuery.data ?? []).filter((r) => {
+      const sid = r.storeId ?? r.store_id;
+      const sname = r.storeName ?? r.store_name;
+      if (storesList.length === 0 && activePlatformCodes.size === 0) return false;
+      if (storesList.length > 0) {
+        const inActive = sid ? activeStoreIds.has(sid) : (!sname || activeStoreNames.has(sname));
+        if (!inActive) return false;
+      }
+      return isWithinPeriod(r.reviewCreatedAt ?? r.review_created_at ?? r.reviewedAt ?? r.createdAt);
+    });
+    if (!platformStores || storeId) return raw;
+    return raw.filter((r) => {
+      const sid = r.storeId ?? r.store_id;
+      return sid ? platformStores.ids.has(sid) : platformStores.names.has(r.storeName ?? r.store_name);
+    });
+  }, [reviewsQuery.data, storesList.length, activeStoreIds, activeStoreNames, activePlatformCodes.size, isWithinPeriod, platformStores, storeId]);
   const loading = reviewsQuery.isLoading;
   const loadError = mutationError || (reviewsQuery.error ? (reviewsQuery.error?.message || 'Không thể tải danh sách đánh giá từ máy chủ.') : '');
 
@@ -405,6 +441,14 @@ export default function ReviewFeedPage() {
   const statusInfo = (s) => STATUS_MAP[s] || STATUS_MAP.PENDING;
   const getCustomerName = (r) => r?.customerName || r?.customer_name || r?.customer?.displayName || r?.customer?.name || r?.customerDisplayName || 'Khách hàng';
   const getStoreName = (r) => r?.storeName || r?.store_name || r?.store?.storeName || r?.store?.name || 'Gian hàng';
+  const getPlatformCode = (r) => {
+    const direct = r?.platformCode || r?.platform_code;
+    if (direct) return direct;
+    const sid = r?.storeId ?? r?.store_id;
+    const sname = getStoreName(r);
+    const match = storesList.find((s) => (sid && s.id === sid) || s.storeName === sname);
+    return match?.platformCode || '';
+  };
 
   return (
     <div className="review-feed">
@@ -426,23 +470,17 @@ export default function ReviewFeedPage() {
           </div>
         )}
 
+        <PlatformStoreFilter
+          stores={storesList}
+          selectedPlatform={selectedPlatform}
+          selectedStoreId={storeId}
+          onPlatformChange={(p) => { setSelectedPlatform(p); setSelectedProductName(''); setPage(1); }}
+          onStoreChange={(id) => { setStoreId(id); setSelectedProductName(''); setPage(1); }}
+          label="Lọc đánh giá theo Sàn TMĐT và Gian hàng"
+        />
+
         {/* Filter Bar Level 1 */}
         <div className="review-feed__filters">
-          {/* Multi-Store Dropdown */}
-          <select 
-            className="review-feed__filter-select" 
-            value={storeId} 
-            onChange={(e) => { setStoreId(e.target.value); setSelectedProductName(''); setPage(1); }}
-            style={{ fontWeight: 600, color: 'var(--color-accent)' }}
-          >
-            <option value="">🏬 Tất cả Cửa hàng ({storesList.length})</option>
-            {storesList.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.platformName ? `[${s.platformName}] ` : ''}{s.storeName}
-              </option>
-            ))}
-          </select>
-
           <select className="review-feed__filter-select" value={rating} onChange={(e) => { setRating(e.target.value); setPage(1); }}>
             <option value="">Tất cả Rating</option>
             <option value="5">⭐⭐⭐⭐⭐ 5 sao</option>
@@ -595,6 +633,7 @@ export default function ReviewFeedPage() {
                   <div className="review-card__top">
                     <div>
                       <span className="review-card__customer">{getCustomerName(r)}</span>
+                      <PlatformBadge code={getPlatformCode(r)} />
                       <span className="review-card__store">· {getStoreName(r)}</span>
                     </div>
                     <div className="review-card__badges">

@@ -14,21 +14,45 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import { useAuth } from '../../context/auth';
+import { ROUTE_ROLES, useAuth } from '../../context/auth';
+import { useAppQuery } from '../../lib/queryClient';
+import storeService from '../../services/storeService';
+import ticketService from '../../services/ticketService';
 import './Sidebar.css';
 
-const NAV_ITEMS = [
-  { to: '/overview', label: 'Tổng quan', icon: LayoutDashboard },
-  { to: '/products', label: 'Sản phẩm', icon: Package },
-  { to: '/reviews', label: 'Phản hồi (Feed)', icon: MessageSquare },
-  { to: '/customers', label: 'Khách hàng', icon: Users },
-  { to: '/tickets', label: 'Ticket CSKH', icon: Headphones },
-  { to: '/templates', label: 'Mẫu & Quy tắc', icon: FileText },
-  { to: '/connect', label: 'Kết nối sàn', icon: Link2, connected: true },
-  { to: '/settings', label: 'Cài đặt', icon: Settings },
+const NAV_GROUPS = [
+  {
+    label: 'Phân tích & Báo cáo',
+    items: [
+      { to: '/overview', label: 'Tổng quan', icon: LayoutDashboard },
+      { to: '/products', label: 'Sản phẩm', icon: Package },
+    ],
+  },
+  {
+    label: 'Vận hành CSKH',
+    items: [
+      { to: '/reviews', label: 'Phản hồi (Feed)', icon: MessageSquare },
+      { to: '/tickets', label: 'Ticket CSKH', icon: Headphones, showOpenTicketsBadge: true },
+      { to: '/customers', label: 'Khách hàng', icon: Users },
+    ],
+  },
+  {
+    label: 'Kênh bán & Tự động',
+    items: [
+      { to: '/templates', label: 'Mẫu & Quy tắc', icon: FileText },
+      { to: '/connect', label: 'Kết nối sàn', icon: Link2, showConnectionDot: true },
+    ],
+  },
+  {
+    label: 'Hệ thống & Quản trị',
+    items: [
+      { to: '/users', label: 'Quản lý User', icon: Shield, roles: ['ADMIN', 'SUPER_ADMIN'] },
+      { to: '/audit-logs', label: 'Nhật ký Hệ thống', icon: ShieldCheck, roles: ['ADMIN', 'SUPER_ADMIN'] },
+      { to: '/tenants', label: 'Quản lý Tenant', icon: Building2, roles: ['SUPER_ADMIN'] },
+      { to: '/settings', label: 'Cài đặt', icon: Settings },
+    ],
+  },
 ];
-
-const ROLE_RESTRICTED_ITEMS = { '/connect': ['ADMIN', 'STORE_MANAGER'] };
 
 const ROLE_LABELS = {
   SUPER_ADMIN: 'Quản trị nền tảng',
@@ -67,8 +91,32 @@ export default function Sidebar() {
     || 'Tài khoản';
   const role = ROLE_LABELS[user?.role] || user?.role || 'Người dùng';
   const initials = getInitials(displayName) || 'U';
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
-  const isAdmin = user?.role === 'ADMIN' || isSuperAdmin;
+  const canViewConnect = !ROUTE_ROLES['/connect'] || ROUTE_ROLES['/connect'].includes(user?.role);
+  const canViewTickets = !ROUTE_ROLES['/tickets'] || ROUTE_ROLES['/tickets'].includes(user?.role);
+
+  const storesQuery = useAppQuery({
+    queryKey: ['stores'],
+    queryFn: () => storeService.getStores({ pageSize: 50 }),
+    enabled: Boolean(user && canViewConnect),
+  });
+  const storesList = Array.isArray(storesQuery.data)
+    ? storesQuery.data
+    : (storesQuery.data?.items ?? []);
+  const hasConnectedStore = storesList.some(
+    (s) => String(s?.status ?? '').toUpperCase() === 'CONNECTED',
+  );
+
+  const ticketsStatsQuery = useAppQuery({
+    queryKey: ['tickets', 'stats'],
+    queryFn: () => ticketService.getStats(),
+    enabled: Boolean(user && canViewTickets),
+  });
+  const openTicketsCount = Number(
+    ticketsStatsQuery.data?.open
+    ?? ticketsStatsQuery.data?.open_count
+    ?? ticketsStatsQuery.data?.openCount
+    ?? 0,
+  );
 
   return (
     <aside className="sidebar-container">
@@ -83,57 +131,49 @@ export default function Sidebar() {
       </div>
 
       <nav className="sidebar-nav" aria-label="Điều hướng chính">
-        <span className="sidebar-menu-label">Menu</span>
-        {NAV_ITEMS.filter((item) => {
-          const allowed = ROLE_RESTRICTED_ITEMS[item.to];
-          return !allowed || allowed.includes(user?.role);
-        }).map((item) => {
-          const Icon = item.icon;
+        {NAV_GROUPS.map((group, groupIdx) => {
+          const visibleItems = group.items.filter((item) => {
+            const allowed = item.roles || ROUTE_ROLES[item.to];
+            return !allowed || allowed.includes(user?.role);
+          });
+          if (visibleItems.length === 0) return null;
           return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
-              title={item.label}
-            >
-              <Icon size={16} strokeWidth={1.7} />
-              <span className="sidebar-nav-label">{item.label}</span>
-              {item.connected && <span className="sidebar-status-dot" aria-label="Đã kết nối" />}
-            </NavLink>
+            <div key={group.label} className="sidebar-nav-group">
+              <span
+                className="sidebar-menu-label"
+                style={groupIdx > 0 ? { marginTop: '12px' } : undefined}
+              >
+                {group.label}
+              </span>
+              {visibleItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
+                    title={item.label}
+                  >
+                    <Icon size={16} strokeWidth={1.7} />
+                    <span className="sidebar-nav-label">{item.label}</span>
+                    {item.showOpenTicketsBadge && openTicketsCount > 0 && (
+                      <span
+                        className="sidebar-badge danger"
+                        aria-label={`${openTicketsCount} ticket đang mở`}
+                        title={`${openTicketsCount} ticket OPEN`}
+                      >
+                        {openTicketsCount > 99 ? '99+' : openTicketsCount}
+                      </span>
+                    )}
+                    {item.showConnectionDot && hasConnectedStore && (
+                      <span className="sidebar-status-dot" aria-label="Đã kết nối sàn" title="Có gian hàng đang kết nối" />
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
           );
         })}
-
-        {isAdmin && (
-          <>
-            <span className="sidebar-menu-label" style={{ marginTop: '12px' }}>Quản trị</span>
-            <NavLink
-              to="/users"
-              className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
-              title="Quản lý User"
-            >
-              <Shield size={16} strokeWidth={1.7} />
-              <span className="sidebar-nav-label">Quản lý User</span>
-            </NavLink>
-            <NavLink
-              to="/audit-logs"
-              className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
-              title="Nhật ký Hệ thống"
-            >
-              <ShieldCheck size={16} strokeWidth={1.7} />
-              <span className="sidebar-nav-label">Nhật ký Hệ thống</span>
-            </NavLink>
-            {isSuperAdmin && (
-              <NavLink
-                to="/tenants"
-                className={({ isActive }) => `sidebar-nav-item ${isActive ? 'active' : ''}`}
-                title="Quản lý Tenant"
-              >
-                <Building2 size={16} strokeWidth={1.7} />
-                <span className="sidebar-nav-label">Quản lý Tenant</span>
-              </NavLink>
-            )}
-          </>
-        )}
       </nav>
 
       <div className="sidebar-footer">

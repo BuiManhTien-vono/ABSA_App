@@ -19,9 +19,10 @@ public class CustomerController(ICustomerService customerService) : ControllerBa
         [FromQuery] int pageSize = 20,
         [FromQuery] string? riskLevel = null,
         [FromQuery] string? search = null,
-        [FromQuery] Guid? storeId = null)
+        [FromQuery] Guid? storeId = null,
+        [FromQuery] string? platformCode = null)
     {
-        var result = await customerService.GetCustomersAsync(page, pageSize, riskLevel, search, storeId);
+        var result = await customerService.GetCustomersAsync(page, pageSize, riskLevel, search, storeId, platformCode);
         return Ok(result);
     }
 

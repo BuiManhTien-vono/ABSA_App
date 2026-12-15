@@ -613,7 +613,10 @@ WHERE kc.parent_object_id = OBJECT_ID('coresync.Reviews')
   AND kc.type = 'UQ'
   AND c.name = 'PlatformReviewId';
 IF @uqReviewConstraint IS NOT NULL
-    EXEC(N'ALTER TABLE coresync.Reviews DROP CONSTRAINT ' + QUOTENAME(@uqReviewConstraint) + N';');
+BEGIN
+    DECLARE @dropReviewUqSql NVARCHAR(MAX) = N'ALTER TABLE coresync.Reviews DROP CONSTRAINT ' + QUOTENAME(@uqReviewConstraint) + N';';
+    EXEC(@dropReviewUqSql);
+END
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Reviews_TenantId_PlatformReviewId' AND object_id = OBJECT_ID('coresync.Reviews'))
     CREATE UNIQUE INDEX IX_Reviews_TenantId_PlatformReviewId ON coresync.Reviews(TenantId, PlatformReviewId);
 GO
@@ -635,6 +638,7 @@ GO
 -- =============================================================================
 -- WAVE 4 (P2): UNIQUE INDEX CHỐNG TRÙNG TICKET & AUTO-RESPONSE KHI SCALE WORKER
 -- =============================================================================
+SET QUOTED_IDENTIFIER ON;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Tickets_TenantId_ReviewId' AND object_id = OBJECT_ID('engagement.Tickets'))
     CREATE UNIQUE INDEX IX_Tickets_TenantId_ReviewId ON engagement.Tickets(TenantId, ReviewId);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ReviewResponses_TenantId_ReviewId_Auto' AND object_id = OBJECT_ID('engagement.ReviewResponses'))

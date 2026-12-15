@@ -6,7 +6,7 @@ import ForbiddenPage from './pages/ForbiddenPage';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import { createAppQueryClient } from './lib/queryClient';
 import { AuthProvider } from './context/AuthContext';
-import { useAuth } from './context/auth';
+import { ROUTE_ROLES, useAuth } from './context/auth';
 
 const MainLayout = lazy(() => import('./components/layout/MainLayout'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
@@ -91,18 +91,67 @@ export default function App() {
                     <Route path="/customers" element={<CustomersPage />} />
                     <Route path="/customers/:id/analysis" element={<CustomerAnalysisPage />} />
                     <Route path="/reviews" element={<ReviewFeedPage />} />
-                    <Route path="/connect" element={<ConnectPage />} />
-                    <Route path="/connect/shopee" element={<ShopeeStoresPage />} />
-                    <Route path="/connect/shopee/:shopId/categories" element={<ShopeeCategoriesPage />} />
-                    <Route path="/connect/shopee/:shopId/categories/:categoryId/products" element={<ShopeeCategoryProductsPage />} />
-                    <Route path="/connect/shopee/:shopId/products/:productId" element={<ShopeeProductDetailPage />} />
-                    <Route path="/connect/shopee/:shopId/products" element={<ShopeeCategoryProductsPage />} />
-                    <Route path="/templates" element={<TemplatesPage />} />
+                    <Route
+                      path="/connect"
+                      element={(
+                        <RequireRole allowedRoles={ROUTE_ROLES['/connect']}>
+                          <ConnectPage />
+                        </RequireRole>
+                      )}
+                    />
+                    <Route
+                      path="/connect/shopee"
+                      element={(
+                        <RequireRole allowedRoles={ROUTE_ROLES['/connect']}>
+                          <ShopeeStoresPage />
+                        </RequireRole>
+                      )}
+                    />
+                    <Route
+                      path="/connect/shopee/:shopId/categories"
+                      element={(
+                        <RequireRole allowedRoles={ROUTE_ROLES['/connect']}>
+                          <ShopeeCategoriesPage />
+                        </RequireRole>
+                      )}
+                    />
+                    <Route
+                      path="/connect/shopee/:shopId/categories/:categoryId/products"
+                      element={(
+                        <RequireRole allowedRoles={ROUTE_ROLES['/connect']}>
+                          <ShopeeCategoryProductsPage />
+                        </RequireRole>
+                      )}
+                    />
+                    <Route
+                      path="/connect/shopee/:shopId/products/:productId"
+                      element={(
+                        <RequireRole allowedRoles={ROUTE_ROLES['/connect']}>
+                          <ShopeeProductDetailPage />
+                        </RequireRole>
+                      )}
+                    />
+                    <Route
+                      path="/connect/shopee/:shopId/products"
+                      element={(
+                        <RequireRole allowedRoles={ROUTE_ROLES['/connect']}>
+                          <ShopeeCategoryProductsPage />
+                        </RequireRole>
+                      )}
+                    />
+                    <Route
+                      path="/templates"
+                      element={(
+                        <RequireRole allowedRoles={ROUTE_ROLES['/templates']}>
+                          <TemplatesPage />
+                        </RequireRole>
+                      )}
+                    />
                     <Route path="/tickets" element={<TicketsPage />} />
                     <Route
                       path="/users"
                       element={(
-                        <RequireRole allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
+                        <RequireRole allowedRoles={ROUTE_ROLES['/users']}>
                           <UsersPage />
                         </RequireRole>
                       )}
@@ -110,7 +159,7 @@ export default function App() {
                     <Route
                       path="/audit-logs"
                       element={(
-                        <RequireRole allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
+                        <RequireRole allowedRoles={ROUTE_ROLES['/audit-logs']}>
                           <AuditLogsPage />
                         </RequireRole>
                       )}
@@ -118,7 +167,7 @@ export default function App() {
                     <Route
                       path="/tenants"
                       element={(
-                        <RequireRole allowedRoles={['SUPER_ADMIN']}>
+                        <RequireRole allowedRoles={ROUTE_ROLES['/tenants']}>
                           <TenantsPage />
                         </RequireRole>
                       )}

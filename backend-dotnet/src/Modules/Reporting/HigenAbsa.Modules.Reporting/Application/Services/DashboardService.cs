@@ -11,25 +11,30 @@ public class DashboardService(
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(30);
 
-    public Task<DashboardKpiDto> GetKpiAsync(DateTime? dateFrom, DateTime? dateTo)
+    public Task<DashboardKpiDto> GetKpiAsync(DateTime? dateFrom, DateTime? dateTo, Guid? storeId = null, string? platformCode = null)
     {
-        var cacheKey = $"dashboard:kpi:{db.CurrentTenantId:N}:{dateFrom:O}:{dateTo:O}";
-        return GetOrCreateCachedAsync(cacheKey, () => ComputeKpiAsync(dateFrom, dateTo));
+        var normPlatform = NormalizePlatformCode(platformCode);
+        var cacheKey = $"dashboard:kpi:{db.CurrentTenantId:N}:{storeId:N}:{normPlatform}:{dateFrom:O}:{dateTo:O}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeKpiAsync(dateFrom, dateTo, storeId, normPlatform));
     }
 
-    private async Task<DashboardKpiDto> ComputeKpiAsync(DateTime? dateFrom, DateTime? dateTo)
+    private async Task<DashboardKpiDto> ComputeKpiAsync(DateTime? dateFrom, DateTime? dateTo, Guid? storeId, string? platformCode)
     {
         var now = DateTimeOffset.UtcNow;
         var todayStart = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
         var yesterdayStart = todayStart.AddDays(-1);
+        var allowedStoreIds = await ResolveStoreIdsAsync(storeId, platformCode);
 
-        var reviewsQuery = db.ReadReviews.AsNoTracking().AsQueryable();
+        var baseReviews = db.ReadReviews.AsNoTracking().AsQueryable();
+        if (allowedStoreIds != null) baseReviews = baseReviews.Where(r => r.StoreId.HasValue && allowedStoreIds.Contains(r.StoreId.Value));
+
+        var reviewsQuery = baseReviews;
         if (dateFrom.HasValue) reviewsQuery = reviewsQuery.Where(r => r.ReviewCreatedAt >= dateFrom.Value);
         if (dateTo.HasValue) reviewsQuery = reviewsQuery.Where(r => r.ReviewCreatedAt <= dateTo.Value);
 
         var totalReviews = await reviewsQuery.CountAsync();
-        var todayReviews = await db.ReadReviews.AsNoTracking().CountAsync(r => r.ReviewCreatedAt >= todayStart);
-        var yesterdayReviews = await db.ReadReviews.AsNoTracking().CountAsync(r =>
+        var todayReviews = await baseReviews.CountAsync(r => r.ReviewCreatedAt >= todayStart);
+        var yesterdayReviews = await baseReviews.CountAsync(r =>
             r.ReviewCreatedAt >= yesterdayStart && r.ReviewCreatedAt < todayStart);
 
         var todayChangePercent = yesterdayReviews > 0
@@ -37,7 +42,14 @@ public class DashboardService(
             : todayReviews > 0 ? 100.0 : 0;
 
         // Sentiment breakdown
-        var aiQuery = db.ReadAnalyses.AsNoTracking().AsQueryable();
+        var baseAnalyses = allowedStoreIds != null
+            ? from a in db.ReadAnalyses.AsNoTracking()
+              join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
+              where r.StoreId.HasValue && allowedStoreIds.Contains(r.StoreId.Value)
+              select a
+            : db.ReadAnalyses.AsNoTracking().AsQueryable();
+
+        var aiQuery = baseAnalyses;
         if (dateFrom.HasValue) aiQuery = aiQuery.Where(a => a.ProcessedAt >= dateFrom.Value);
         if (dateTo.HasValue) aiQuery = aiQuery.Where(a => a.ProcessedAt <= dateTo.Value);
 
@@ -54,12 +66,26 @@ public class DashboardService(
         // Previous period POS comparison
         var prevWeekStart = now.AddDays(-14);
         var prevWeekEnd = now.AddDays(-7);
-        var prevPosCount = await db.ReadAnalyses.AsNoTracking().CountAsync(a =>
+        var prevPosCount = await baseAnalyses.CountAsync(a =>
             a.OverallSentiment == "POS" && a.ProcessedAt >= prevWeekStart && a.ProcessedAt < prevWeekEnd);
-        var currPosCount = await db.ReadAnalyses.AsNoTracking().CountAsync(a =>
+        var currPosCount = await baseAnalyses.CountAsync(a =>
             a.OverallSentiment == "POS" && a.ProcessedAt >= prevWeekEnd);
         var posChangePercent = prevPosCount > 0
             ? Math.Round(100.0 * (currPosCount - prevPosCount) / prevPosCount, 1) : 0;
+
+        var productsQuery = db.ReadProducts.AsNoTracking().AsQueryable();
+        if (allowedStoreIds != null) productsQuery = productsQuery.Where(p => allowedStoreIds.Contains(p.StoreId));
+
+        var storesQuery = db.ReadStores.AsNoTracking().Where(s => s.Status == "CONNECTED");
+        if (allowedStoreIds != null) storesQuery = storesQuery.Where(s => allowedStoreIds.Contains(s.Id));
+
+        var openTickets = allowedStoreIds != null
+            ? await (from t in db.ReadTickets.AsNoTracking()
+                     join r in db.ReadReviews.AsNoTracking() on t.ReviewId equals r.Id
+                     where (t.Status == "OPEN" || t.Status == "IN_PROGRESS")
+                           && r.StoreId.HasValue && allowedStoreIds.Contains(r.StoreId.Value)
+                     select t).CountAsync()
+            : await db.ReadTickets.AsNoTracking().CountAsync(t => t.Status == "OPEN" || t.Status == "IN_PROGRESS");
 
         return new DashboardKpiDto
         {
@@ -70,27 +96,36 @@ public class DashboardService(
             NeuPercent = totalAnalyzed > 0 ? Math.Round(100.0 * neuCount / totalAnalyzed, 1) : 0,
             NegPercent = totalAnalyzed > 0 ? Math.Round(100.0 * negCount / totalAnalyzed, 1) : 0,
             PosChangePercent = posChangePercent,
-            TotalProducts = await db.ReadProducts.AsNoTracking().CountAsync(),
-            ConnectedStores = await db.ReadStores.AsNoTracking().CountAsync(s => s.Status == "CONNECTED"),
-            OpenTickets = await db.ReadTickets.AsNoTracking().CountAsync(t => t.Status == "OPEN" || t.Status == "IN_PROGRESS")
+            TotalProducts = await productsQuery.CountAsync(),
+            ConnectedStores = await storesQuery.CountAsync(),
+            OpenTickets = openTickets
         };
     }
 
     public Task<List<SentimentTrendDto>> GetSentimentTrendAsync(
-        DateTime? dateFrom, DateTime? dateTo, string groupBy)
+        DateTime? dateFrom, DateTime? dateTo, string groupBy, Guid? storeId = null, string? platformCode = null)
     {
-        var cacheKey = $"dashboard:trend:{db.CurrentTenantId:N}:{dateFrom:O}:{dateTo:O}:{groupBy}";
-        return GetOrCreateCachedAsync(cacheKey, () => ComputeSentimentTrendAsync(dateFrom, dateTo, groupBy));
+        var normPlatform = NormalizePlatformCode(platformCode);
+        var cacheKey = $"dashboard:trend:{db.CurrentTenantId:N}:{storeId:N}:{normPlatform}:{dateFrom:O}:{dateTo:O}:{groupBy}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeSentimentTrendAsync(dateFrom, dateTo, groupBy, storeId, normPlatform));
     }
 
     private async Task<List<SentimentTrendDto>> ComputeSentimentTrendAsync(
-        DateTime? dateFrom, DateTime? dateTo, string groupBy)
+        DateTime? dateFrom, DateTime? dateTo, string groupBy, Guid? storeId, string? platformCode)
     {
         var from = dateFrom.HasValue ? new DateTimeOffset(dateFrom.Value, TimeSpan.Zero) : DateTimeOffset.UtcNow.AddDays(-30);
         var to = dateTo.HasValue ? new DateTimeOffset(dateTo.Value, TimeSpan.Zero) : DateTimeOffset.UtcNow;
+        var allowedStoreIds = await ResolveStoreIdsAsync(storeId, platformCode);
+
+        var analysesQuery = allowedStoreIds != null
+            ? from a in db.ReadAnalyses.AsNoTracking()
+              join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
+              where r.StoreId.HasValue && allowedStoreIds.Contains(r.StoreId.Value)
+              select a
+            : db.ReadAnalyses.AsNoTracking().AsQueryable();
 
         // Đẩy nhóm theo ngày (Year/Month/Day + Sentiment) xuống SQL thay vì kéo toàn bộ bản ghi lên RAM
-        var dailyBuckets = await db.ReadAnalyses.AsNoTracking()
+        var dailyBuckets = await analysesQuery
             .Where(a => a.ProcessedAt >= from && a.ProcessedAt <= to)
             .GroupBy(a => new
             {
@@ -141,20 +176,23 @@ public class DashboardService(
     }
 
     public Task<List<PlatformDistributionDto>> GetPlatformDistributionAsync(
-        DateTime? dateFrom, DateTime? dateTo)
+        DateTime? dateFrom, DateTime? dateTo, Guid? storeId = null, string? platformCode = null)
     {
-        var cacheKey = $"dashboard:platform-dist:{db.CurrentTenantId:N}:{dateFrom:O}:{dateTo:O}";
-        return GetOrCreateCachedAsync(cacheKey, () => ComputePlatformDistributionAsync(dateFrom, dateTo));
+        var normPlatform = NormalizePlatformCode(platformCode);
+        var cacheKey = $"dashboard:platform-dist:{db.CurrentTenantId:N}:{storeId:N}:{normPlatform}:{dateFrom:O}:{dateTo:O}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputePlatformDistributionAsync(dateFrom, dateTo, storeId, normPlatform));
     }
 
     private async Task<List<PlatformDistributionDto>> ComputePlatformDistributionAsync(
-        DateTime? dateFrom, DateTime? dateTo)
+        DateTime? dateFrom, DateTime? dateTo, Guid? storeId, string? platformCode)
     {
+        var allowedStoreIds = await ResolveStoreIdsAsync(storeId, platformCode);
         var query = from r in db.ReadReviews.AsNoTracking()
                     join s in db.ReadStores.AsNoTracking() on r.StoreId equals (Guid?)s.Id
                     join p in db.ReadPlatforms.AsNoTracking() on s.PlatformId equals p.Id
-                    select new { r.ReviewCreatedAt, p.Code, p.Name };
+                    select new { r.StoreId, r.ReviewCreatedAt, p.Code, p.Name };
 
+        if (allowedStoreIds != null) query = query.Where(r => r.StoreId.HasValue && allowedStoreIds.Contains(r.StoreId.Value));
         if (dateFrom.HasValue) query = query.Where(r => r.ReviewCreatedAt >= dateFrom.Value);
         if (dateTo.HasValue) query = query.Where(r => r.ReviewCreatedAt <= dateTo.Value);
 
@@ -174,16 +212,18 @@ public class DashboardService(
         }).OrderByDescending(d => d.ReviewCount).ToList();
     }
 
-    public Task<List<NegativeSpikeDto>> GetNegativeSpikesAsync(int days)
+    public Task<List<NegativeSpikeDto>> GetNegativeSpikesAsync(int days, Guid? storeId = null, string? platformCode = null)
     {
         var clampedDays = Math.Clamp(days, 1, 365);
-        var cacheKey = $"dashboard:neg-spikes:{db.CurrentTenantId:N}:{clampedDays}";
-        return GetOrCreateCachedAsync(cacheKey, () => ComputeNegativeSpikesAsync(clampedDays));
+        var normPlatform = NormalizePlatformCode(platformCode);
+        var cacheKey = $"dashboard:neg-spikes:{db.CurrentTenantId:N}:{storeId:N}:{normPlatform}:{clampedDays}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeNegativeSpikesAsync(clampedDays, storeId, normPlatform));
     }
 
-    private async Task<List<NegativeSpikeDto>> ComputeNegativeSpikesAsync(int days)
+    private async Task<List<NegativeSpikeDto>> ComputeNegativeSpikesAsync(int days, Guid? storeId, string? platformCode)
     {
         var since = DateTimeOffset.UtcNow.AddDays(-days);
+        var allowedStoreIds = await ResolveStoreIdsAsync(storeId, platformCode);
 
         // 1. Nhóm trực tiếp dưới DB lấy top 10 sản phẩm có nhiều đánh giá tiêu cực nhất
         var topNegative = await (
@@ -192,6 +232,7 @@ public class DashboardService(
             join p in db.ReadProducts.AsNoTracking() on r.ProductId equals p.Id
             join s in db.ReadStores.AsNoTracking() on r.StoreId equals (Guid?)s.Id
             where a.OverallSentiment == "NEG" && a.ProcessedAt >= since && r.ProductId != null
+                  && (allowedStoreIds == null || (r.StoreId.HasValue && allowedStoreIds.Contains(r.StoreId.Value)))
             group a by new { ProductId = p.Id, ProductName = p.Name, StoreName = s.StoreName } into g
             orderby g.Count() descending
             select new
@@ -230,11 +271,26 @@ public class DashboardService(
         }).ToList();
     }
 
-    public async Task<List<RecentReviewDto>> GetRecentReviewsAsync(int count)
+    public async Task<List<RecentReviewDto>> GetRecentReviewsAsync(
+        int count, Guid? storeId = null, string? platformCode = null, DateTime? dateFrom = null, DateTime? dateTo = null)
     {
         count = Math.Clamp(count, 1, 50);
+        var allowedStoreIds = await ResolveStoreIdsAsync(storeId, NormalizePlatformCode(platformCode));
 
-        var recentReviews = await db.ReadReviews.AsNoTracking()
+        var recentQuery = db.ReadReviews.AsNoTracking().AsQueryable();
+        if (allowedStoreIds != null) recentQuery = recentQuery.Where(r => r.StoreId.HasValue && allowedStoreIds.Contains(r.StoreId.Value));
+        if (dateFrom.HasValue)
+        {
+            var fromOffset = new DateTimeOffset(DateTime.SpecifyKind(dateFrom.Value, DateTimeKind.Utc));
+            recentQuery = recentQuery.Where(r => r.ReviewCreatedAt >= fromOffset);
+        }
+        if (dateTo.HasValue)
+        {
+            var toOffset = new DateTimeOffset(DateTime.SpecifyKind(dateTo.Value, DateTimeKind.Utc));
+            recentQuery = recentQuery.Where(r => r.ReviewCreatedAt <= toOffset);
+        }
+
+        var recentReviews = await recentQuery
             .OrderByDescending(r => r.ReviewCreatedAt)
             .Take(count)
             .ToListAsync();
@@ -277,25 +333,29 @@ public class DashboardService(
         Guid? storeId = null,
         int? maxItems = 15,
         DateTime? dateFrom = null,
-        DateTime? dateTo = null)
+        DateTime? dateTo = null,
+        string? platformCode = null)
     {
-        var cacheKey = $"dashboard:aspects:{db.CurrentTenantId:N}:{storeId}:{maxItems}:{dateFrom:O}:{dateTo:O}";
-        return GetOrCreateCachedAsync(cacheKey, () => ComputeAspectSummaryAsync(storeId, maxItems, dateFrom, dateTo));
+        var normPlatform = NormalizePlatformCode(platformCode);
+        var cacheKey = $"dashboard:aspects:{db.CurrentTenantId:N}:{storeId}:{normPlatform}:{maxItems}:{dateFrom:O}:{dateTo:O}";
+        return GetOrCreateCachedAsync(cacheKey, () => ComputeAspectSummaryAsync(storeId, maxItems, dateFrom, dateTo, normPlatform));
     }
 
     private async Task<List<AspectSummaryDto>> ComputeAspectSummaryAsync(
         Guid? storeId,
         int? maxItems,
         DateTime? dateFrom,
-        DateTime? dateTo)
+        DateTime? dateTo,
+        string? platformCode)
     {
+        var allowedStoreIds = await ResolveStoreIdsAsync(storeId, platformCode);
         var query = from a in db.ReadAspects.AsNoTracking()
                     join r in db.ReadReviews.AsNoTracking() on a.ReviewId equals r.Id
                     select new { a.MacroCategory, a.MicroAspect, a.Sentiment, r.StoreId, r.ReviewCreatedAt };
 
-        if (storeId.HasValue)
+        if (allowedStoreIds != null)
         {
-            query = query.Where(x => x.StoreId == storeId.Value);
+            query = query.Where(x => x.StoreId.HasValue && allowedStoreIds.Contains(x.StoreId.Value));
         }
 
         if (dateFrom.HasValue)
@@ -390,10 +450,11 @@ public class DashboardService(
 
         if (!string.IsNullOrEmpty(platformCode))
         {
+            var codes = platformCode.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var matchingStoreIds = await (
                 from s in db.ReadStores.AsNoTracking()
                 join p in db.ReadPlatforms.AsNoTracking() on s.PlatformId equals p.Id
-                where p.Code.ToUpper() == platformCode
+                where codes.Contains(p.Code.ToUpper())
                 select s.Id).ToListAsync();
 
             query = query.Where(x => x.StoreId.HasValue && matchingStoreIds.Contains(x.StoreId.Value));
@@ -438,6 +499,37 @@ public class DashboardService(
                 DominantSentiment = dominant
             };
         }).ToList();
+    }
+
+    private static string? NormalizePlatformCode(string? platformCode)
+    {
+        if (string.IsNullOrWhiteSpace(platformCode))
+            return null;
+
+        var parts = platformCode
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.ToUpperInvariant())
+            .Distinct()
+            .OrderBy(p => p)
+            .ToArray();
+
+        return parts.Length > 0 ? string.Join(',', parts) : null;
+    }
+
+    private async Task<List<Guid>?> ResolveStoreIdsAsync(Guid? storeId, string? platformCode)
+    {
+        if (storeId.HasValue)
+            return [storeId.Value];
+
+        if (string.IsNullOrWhiteSpace(platformCode))
+            return null;
+
+        var codes = platformCode.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return await (
+            from s in db.ReadStores.AsNoTracking()
+            join p in db.ReadPlatforms.AsNoTracking() on s.PlatformId equals p.Id
+            where codes.Contains(p.Code.ToUpper())
+            select s.Id).ToListAsync();
     }
 
     private async Task<T> GetOrCreateCachedAsync<T>(string key, Func<Task<T>> factory)
