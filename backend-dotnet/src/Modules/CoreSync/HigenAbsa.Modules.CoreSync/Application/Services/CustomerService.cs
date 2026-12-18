@@ -7,7 +7,7 @@ namespace HigenAbsa.Modules.CoreSync.Application.Services;
 
 public interface ICustomerService
 {
-    Task<PagedResult<CustomerDto>> GetCustomersAsync(int page, int pageSize, string? riskLevel, string? search, Guid? storeId = null);
+    Task<PagedResult<CustomerDto>> GetCustomersAsync(int page, int pageSize, string? riskLevel, string? search, Guid? storeId = null, string? platformCode = null);
     Task<CustomerDetailDto?> GetCustomerByIdAsync(Guid id);
     Task<CustomerDto?> UpdateRiskLevelAsync(Guid id, string riskLevel);
     Task<string?> EvaluateRiskLevelAsync(Guid customerId);
@@ -80,7 +80,7 @@ public static class CustomerRiskEvaluator
 public class CustomerService(CoreSyncDbContext db) : ICustomerService
 {
     public async Task<PagedResult<CustomerDto>> GetCustomersAsync(
-        int page, int pageSize, string? riskLevel, string? search, Guid? storeId = null)
+        int page, int pageSize, string? riskLevel, string? search, Guid? storeId = null, string? platformCode = null)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -91,6 +91,11 @@ public class CustomerService(CoreSyncDbContext db) : ICustomerService
 
         if (storeId.HasValue)
             query = query.Where(c => c.StoreId == storeId.Value);
+        else if (!string.IsNullOrWhiteSpace(platformCode))
+        {
+            var normalizedPlatform = platformCode.Trim().ToUpperInvariant();
+            query = query.Where(c => c.Store != null && c.Store.Platform != null && c.Store.Platform.Code == normalizedPlatform);
+        }
 
         if (!string.IsNullOrWhiteSpace(riskLevel))
             query = query.Where(c => c.RiskLevel == riskLevel.ToUpper());

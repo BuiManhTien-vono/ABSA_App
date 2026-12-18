@@ -424,4 +424,65 @@ public class DashboardAnalyticsTests
         Assert.Equal("móp hộp", negKeywords[1].Keyword);
         Assert.DoesNotContain(negKeywords, k => k.Keyword == "đóng gói đẹp");
     }
+
+    [Fact]
+    public async Task DashboardFilters_ByPlatformCodeAndDateFrom_SynchronizeAcrossAllWidgets()
+    {
+        using var context = new ReportingTestContext();
+        var now = DateTimeOffset.UtcNow;
+        var shopeeStoreId = Guid.NewGuid();
+        var lazadaStoreId = Guid.NewGuid();
+        var shopeeProdId = Guid.NewGuid();
+        var lazadaProdId = Guid.NewGuid();
+        var rShopeeRecent = Guid.NewGuid();
+        var rShopeeOld = Guid.NewGuid();
+        var rLazadaRecent = Guid.NewGuid();
+
+        context.DbContext.ReadPlatforms.AddRange(
+            new ReadPlatform { Id = 1, Code = "SHOPEE", Name = "Shopee" },
+            new ReadPlatform { Id = 2, Code = "LAZADA", Name = "Lazada" });
+
+        context.DbContext.ReadStores.AddRange(
+            new ReadStoreConnection { Id = shopeeStoreId, StoreName = "HIGEN Shopee", PlatformId = 1, Status = "CONNECTED" },
+            new ReadStoreConnection { Id = lazadaStoreId, StoreName = "HIGEN Lazada", PlatformId = 2, Status = "CONNECTED" });
+
+        context.DbContext.ReadProducts.AddRange(
+            new ReadProduct { Id = shopeeProdId, StoreId = shopeeStoreId, Name = "SP Shopee" },
+            new ReadProduct { Id = lazadaProdId, StoreId = lazadaStoreId, Name = "SP Lazada" });
+
+        context.DbContext.ReadReviews.AddRange(
+            new ReadReview { Id = rShopeeRecent, StoreId = shopeeStoreId, ProductId = shopeeProdId, Rating = 1, CommentText = "Lỗi", ReviewCreatedAt = now.AddDays(-1) },
+            new ReadReview { Id = rShopeeOld, StoreId = shopeeStoreId, ProductId = shopeeProdId, Rating = 5, CommentText = "Cũ", ReviewCreatedAt = now.AddDays(-40) },
+            new ReadReview { Id = rLazadaRecent, StoreId = lazadaStoreId, ProductId = lazadaProdId, Rating = 1, CommentText = "Lazada lỗi", ReviewCreatedAt = now.AddDays(-1) });
+
+        context.DbContext.ReadAnalyses.AddRange(
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = rShopeeRecent, OverallSentiment = "NEG", ProcessedAt = now.AddDays(-1) },
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = rShopeeOld, OverallSentiment = "POS", ProcessedAt = now.AddDays(-40) },
+            new ReadReviewAIAnalysis { Id = Guid.NewGuid(), ReviewId = rLazadaRecent, OverallSentiment = "NEG", ProcessedAt = now.AddDays(-1) });
+
+        context.DbContext.ReadAspects.AddRange(
+            new ReadReviewAspect { Id = 1, ReviewId = rShopeeRecent, MacroCategory = "PRODUCT", MicroAspect = "Chất lượng", Sentiment = "NEG" },
+            new ReadReviewAspect { Id = 2, ReviewId = rLazadaRecent, MacroCategory = "SHIPPING", MicroAspect = "Giao hàng", Sentiment = "NEG" });
+
+        await context.DbContext.SaveChangesAsync();
+
+        var dateFrom = DateTime.UtcNow.AddDays(-7);
+
+        var kpi = await context.DashboardService.GetKpiAsync(dateFrom, null, null, "SHOPEE");
+        var trend = await context.DashboardService.GetSentimentTrendAsync(dateFrom, null, "day", null, "SHOPEE");
+        var spikes = await context.DashboardService.GetNegativeSpikesAsync(7, null, "SHOPEE");
+        var recent = await context.DashboardService.GetRecentReviewsAsync(10, null, "SHOPEE", dateFrom, null);
+        var aspects = await context.DashboardService.GetAspectSummaryAsync(null, 15, dateFrom, null, "SHOPEE");
+
+        Assert.Equal(1, kpi.TotalReviews);
+        Assert.Equal(1, kpi.ConnectedStores);
+        Assert.Single(trend);
+        Assert.Equal(1, trend[0].NegCount);
+        Assert.Single(spikes);
+        Assert.Equal("SP Shopee", spikes[0].ProductName);
+        Assert.Single(recent);
+        Assert.Equal(rShopeeRecent, recent[0].Id);
+        Assert.Single(aspects);
+        Assert.Equal("Chất lượng", aspects[0].MicroAspect);
+    }
 }

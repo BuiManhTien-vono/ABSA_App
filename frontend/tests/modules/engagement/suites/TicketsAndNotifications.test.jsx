@@ -90,9 +90,10 @@ describe('Engagement Module - Tickets & Notifications', () => {
 
     expect(await screen.findByText('Đã gọi điện xác nhận đổi hàng mới')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: /^RESOLVED$/i }));
     const resTextarea = screen.getByPlaceholderText(/Ví dụ: Đã gọi điện xin lỗi khách hàng/i);
     fireEvent.change(resTextarea, { target: { value: 'Hoàn tiền và tặng voucher 50k' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xử lý & Đánh dấu Đã giải quyết/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Lưu thay đổi/i }));
 
     await waitFor(() => {
       const resolveCall = fetchMock.mock.calls.find(([u]) => String(u).includes('/api/v1/tickets/tk-101/resolve'));

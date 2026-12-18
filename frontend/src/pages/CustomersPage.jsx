@@ -6,6 +6,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import customerService from '../services/customerService';
 import storeService from '../services/storeService';
 import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
+import PlatformStoreFilter, { PlatformBadge, normalizePlatformStore } from '../components/common/PlatformStoreFilter';
 import './CustomersPage.css';
 
 const RISK_BADGE = {
@@ -40,6 +41,7 @@ export default function CustomersPage() {
   const queryClient = useAppQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const [selectedPlatform, setSelectedPlatform] = useState('ALL');
   const [selectedStoreId, setSelectedStoreId] = useState(() => searchParams.get('store') || '');
   const [seeding, setSeeding] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -56,21 +58,21 @@ export default function CustomersPage() {
   });
 
   const customersQuery = useAppQuery({
-    queryKey: ['customers', { page, pageSize, riskFilter, search: search.trim(), selectedStoreId }],
+    queryKey: ['customers', { page, pageSize, riskFilter, search: search.trim(), selectedPlatform, selectedStoreId }],
     queryFn: () => customerService.getCustomers({
       page,
       pageSize,
       riskLevel: riskFilter || undefined,
       search: search.trim() || undefined,
       storeId: selectedStoreId || undefined,
+      platformCode: !selectedStoreId && selectedPlatform !== 'ALL' ? selectedPlatform : undefined,
     }),
   });
 
-  const stores = useMemo(() => (storesQuery.data?.items || []).map((s) => ({
-    id: s.id,
-    storeName: s.storeName ?? s.store_name ?? 'Gian hàng',
-    platformName: s.platformName ?? s.platform_name ?? 'Sàn TMĐT',
-  })), [storesQuery.data]);
+  const stores = useMemo(
+    () => (storesQuery.data?.items || []).map(normalizePlatformStore),
+    [storesQuery.data]
+  );
 
   const customers = useMemo(
     () => (customersQuery.data?.items || []).map(normalizeCustomer),
@@ -163,24 +165,6 @@ export default function CustomersPage() {
         <div className="customers-page__filters">
           <select
             className="input"
-            aria-label="Lọc theo gian hàng"
-            style={{ width: 'auto', minWidth: 180 }}
-            value={selectedStoreId}
-            onChange={(e) => {
-              const val = e.target.value;
-              setSelectedStoreId(val);
-              setPage(1);
-              updateQueryParams({ store: val, page: 1 });
-            }}
-          >
-            <option value="">Tất cả gian hàng ({stores.length})</option>
-            {stores.map((s) => (
-              <option key={s.id} value={s.id}>{s.storeName}</option>
-            ))}
-          </select>
-
-          <select
-            className="input"
             aria-label="Lọc mức rủi ro"
             style={{ width: 'auto', minWidth: 180 }}
             value={riskFilter}
@@ -215,6 +199,22 @@ export default function CustomersPage() {
           </div>
         </div>
       </div>
+
+      <PlatformStoreFilter
+        stores={stores}
+        selectedPlatform={selectedPlatform}
+        selectedStoreId={selectedStoreId}
+        onPlatformChange={(p) => {
+          setSelectedPlatform(p);
+          setPage(1);
+        }}
+        onStoreChange={(val) => {
+          setSelectedStoreId(val);
+          setPage(1);
+          updateQueryParams({ store: val, page: 1 });
+        }}
+        label="Lọc khách hàng theo Sàn TMĐT và Gian hàng"
+      />
 
       {error && (
         <div role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', marginBottom: 16, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 13 }}>
@@ -296,7 +296,14 @@ export default function CustomersPage() {
                   <tr key={c.id} onClick={() => handleOpenDrawer(c)} style={{ cursor: 'pointer' }}>
                     <td style={{ fontWeight: 600, color: 'var(--surface-900)' }}>{c.displayName}</td>
                     <td style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--surface-500)' }}>{c.platformUserId}</td>
-                    <td>{c.storeName}</td>
+                    <td>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <PlatformBadge
+                          code={stores.find((s) => (c.storeId && s.id === c.storeId) || s.storeName === c.storeName)?.platformCode}
+                        />
+                        <span>{c.storeName}</span>
+                      </span>
+                    </td>
                     <td><strong>{c.totalReviewsCount}</strong> đánh giá</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <select

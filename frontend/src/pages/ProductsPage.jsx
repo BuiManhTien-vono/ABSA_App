@@ -6,6 +6,7 @@ import {
 import storeService from '../services/storeService';
 import productService from '../services/productService';
 import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
+import { useGlobalFilter } from '../context/GlobalFilterContext';
 import ProductThumbnail from '../components/common/ProductThumbnail';
 
 const PLATFORM_STYLE = {
@@ -48,6 +49,7 @@ function normalizeProduct(p) {
 export default function ProductsPage() {
   const navigate = useNavigate();
   const queryClient = useAppQueryClient();
+  const { activePlatformCodes } = useGlobalFilter();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchQuery = (searchParams.get('search') || '').trim();
 
@@ -70,8 +72,18 @@ export default function ProductsPage() {
     queryFn: () => productService.getProducts({ page: 1, pageSize: 100, search: searchQuery || undefined }),
   });
 
-  const stores = useMemo(() => (storesQuery.data?.items || []).map(normalizeStore), [storesQuery.data]);
-  const products = useMemo(() => (productsQuery.data?.items || []).map(normalizeProduct), [productsQuery.data]);
+  const stores = useMemo(
+    () => (storesQuery.data?.items || [])
+      .map(normalizeStore)
+      .filter((s) => !s.platformCode || activePlatformCodes.has(s.platformCode)),
+    [storesQuery.data, activePlatformCodes]
+  );
+  const products = useMemo(
+    () => (productsQuery.data?.items || [])
+      .map(normalizeProduct)
+      .filter((p) => !p.platformCode || activePlatformCodes.has(p.platformCode)),
+    [productsQuery.data, activePlatformCodes]
+  );
   const loading = storesQuery.isLoading || productsQuery.isLoading;
   const error = actionError || (storesQuery.error || productsQuery.error)?.message || '';
 

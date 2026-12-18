@@ -3,6 +3,7 @@ import { Plus, Trash2, FileText, Zap, X, Pencil, AlertCircle } from 'lucide-reac
 import responseService from '../services/responseService';
 import storeService from '../services/storeService';
 import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
+import PlatformStoreFilter, { normalizePlatformStore } from '../components/common/PlatformStoreFilter';
 import './TemplatesPage.css';
 
 const SENTIMENT_BADGES = {
@@ -82,6 +83,8 @@ const EMPTY_RULE = {
 export default function TemplatesPage() {
   const queryClient = useAppQueryClient();
   const [activeTab, setActiveTab] = useState('templates');
+  const [selectedPlatform, setSelectedPlatform] = useState('ALL');
+  const [selectedStoreId, setSelectedStoreId] = useState('');
   const [mutationError, setMutationError] = useState('');
 
   // Form states
@@ -118,11 +121,31 @@ export default function TemplatesPage() {
   const storesList = useMemo(() => {
     const sRes = storesQuery.data;
     const rawStores = sRes?.items || (Array.isArray(sRes) ? sRes : []);
-    return rawStores.map((s) => ({
-      id: s.id,
-      storeName: s.storeName ?? s.store_name ?? 'Gian hàng',
-    }));
+    return rawStores.map(normalizePlatformStore);
   }, [storesQuery.data]);
+
+  const platformStoreIds = useMemo(() => {
+    if (selectedPlatform === 'ALL') return null;
+    return new Set(
+      storesList
+        .filter((s) => (s.platformCode || 'OTHER') === selectedPlatform)
+        .map((s) => s.id)
+    );
+  }, [storesList, selectedPlatform]);
+
+  const filteredTemplates = useMemo(() => {
+    if (selectedStoreId === 'GLOBAL') return templates.filter((t) => !t.storeId);
+    if (selectedStoreId) return templates.filter((t) => !t.storeId || t.storeId === selectedStoreId);
+    if (platformStoreIds) return templates.filter((t) => !t.storeId || platformStoreIds.has(t.storeId));
+    return templates;
+  }, [templates, selectedStoreId, platformStoreIds]);
+
+  const filteredRules = useMemo(() => {
+    if (selectedStoreId === 'GLOBAL') return rules.filter((r) => !r.storeId);
+    if (selectedStoreId) return rules.filter((r) => !r.storeId || r.storeId === selectedStoreId);
+    if (platformStoreIds) return rules.filter((r) => !r.storeId || platformStoreIds.has(r.storeId));
+    return rules;
+  }, [rules, selectedStoreId, platformStoreIds]);
 
   const loading = templatesQuery.isLoading || rulesQuery.isLoading;
   const fetchErr = templatesQuery.error || rulesQuery.error;
@@ -283,15 +306,25 @@ export default function TemplatesPage() {
         </div>
       )}
 
+      <PlatformStoreFilter
+        stores={storesList}
+        selectedPlatform={selectedPlatform}
+        selectedStoreId={selectedStoreId}
+        onPlatformChange={setSelectedPlatform}
+        onStoreChange={setSelectedStoreId}
+        showGlobalOption
+        label="Lọc mẫu & quy tắc theo Sàn TMĐT và Gian hàng"
+      />
+
       {/* Tabs */}
       <div className="templates-tabs">
         <button className={`templates-tab ${activeTab === 'templates' ? 'active' : ''}`} onClick={() => setActiveTab('templates')}>
           <FileText size={15} /> Mẫu Phản Hồi
-          <span className="templates-tab__count">{templates.length}</span>
+          <span className="templates-tab__count">{filteredTemplates.length}</span>
         </button>
         <button className={`templates-tab ${activeTab === 'rules' ? 'active' : ''}`} onClick={() => setActiveTab('rules')}>
           <Zap size={15} /> Quy Tắc Tự Động
-          <span className="templates-tab__count">{rules.length}</span>
+          <span className="templates-tab__count">{filteredRules.length}</span>
         </button>
       </div>
 
@@ -299,7 +332,7 @@ export default function TemplatesPage() {
         <div className="empty-state">Đang tải cấu hình...</div>
       ) : activeTab === 'templates' ? (
         /* ── Templates Grid ── */
-        templates.length === 0 ? (
+        filteredTemplates.length === 0 ? (
           <div className="empty-state">
             <FileText size={36} />
             <p>Chưa có mẫu phản hồi nào.</p>
@@ -309,7 +342,7 @@ export default function TemplatesPage() {
           </div>
         ) : (
           <div className="templates-grid">
-            {templates.map((t, idx) => (
+            {filteredTemplates.map((t, idx) => (
               <div key={t.id} className="template-card" style={{ animationDelay: `${idx * 50}ms` }}>
                 <div className="template-card__top">
                   <span className="template-card__title">{t.title}</span>
@@ -343,7 +376,7 @@ export default function TemplatesPage() {
         )
       ) : (
         /* ── Rules Table ── */
-        rules.length === 0 ? (
+        filteredRules.length === 0 ? (
           <div className="empty-state">
             <Zap size={36} />
             <p>Chưa có quy tắc tự động nào.</p>
@@ -363,7 +396,7 @@ export default function TemplatesPage() {
                 </tr>
               </thead>
               <tbody>
-                {rules.map((r) => {
+                {filteredRules.map((r) => {
                   const sentiments = parseSentiments(r.applySentimentsJson);
                   return (
                     <tr key={r.id}>

@@ -13,13 +13,8 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import notificationService from '../../services/notificationService';
+import { TOPBAR_PLATFORMS, useGlobalFilter } from '../../context/GlobalFilterContext';
 import './TopBar.css';
-
-const PLATFORMS = [
-  { name: 'Shopee', tone: 'shopee' },
-  { name: 'Lazada', tone: 'lazada' },
-  { name: 'TikTok Shop', tone: 'tiktok' },
-];
 
 function getNotifIcon(type) {
   switch (type) {
@@ -36,11 +31,11 @@ function getNotifIcon(type) {
   }
 }
 
-export default function TopBar({ title }) {
+export default function TopBar({ group, title }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [period, setPeriod] = useState('7');
-  const [activePlatforms, setActivePlatforms] = useState(() => PLATFORMS.map((item) => item.name));
+  const [searchScope, setSearchScope] = useState('products');
+  const { activePlatforms, togglePlatform, period, setPeriod } = useGlobalFilter();
 
   // Notifications state
   const [notifOpen, setNotifOpen] = useState(false);
@@ -76,15 +71,8 @@ export default function TopBar({ title }) {
   const handleSearch = (event) => {
     event.preventDefault();
     const trimmedQuery = query.trim();
-    navigate(trimmedQuery ? `/products?search=${encodeURIComponent(trimmedQuery)}` : '/products');
-  };
-
-  const togglePlatform = (platform) => {
-    setActivePlatforms((current) => (
-      current.includes(platform)
-        ? current.filter((item) => item !== platform)
-        : [...current, platform]
-    ));
+    const basePath = searchScope === 'reviews' ? '/reviews' : '/products';
+    navigate(trimmedQuery ? `${basePath}?search=${encodeURIComponent(trimmedQuery)}` : basePath);
   };
 
   const handleNotificationClick = (notif) => {
@@ -113,14 +101,23 @@ export default function TopBar({ title }) {
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Tìm sản phẩm, đánh giá..."
+            placeholder={searchScope === 'reviews' ? 'Tìm nội dung đánh giá...' : 'Tìm sản phẩm...'}
             aria-label="Tìm sản phẩm hoặc đánh giá"
           />
+          <select
+            className="topbar-search-scope"
+            value={searchScope}
+            onChange={(event) => setSearchScope(event.target.value)}
+            aria-label="Phạm vi tìm kiếm"
+          >
+            <option value="products">Sản phẩm</option>
+            <option value="reviews">Đánh giá</option>
+          </select>
         </form>
 
         <div className="topbar-actions">
           <div className="topbar-platforms" role="group" aria-label="Lọc theo sàn">
-            {PLATFORMS.map((platform) => {
+            {TOPBAR_PLATFORMS.map((platform) => {
               const isActive = activePlatforms.includes(platform.name);
               return (
                 <button
@@ -234,9 +231,15 @@ export default function TopBar({ title }) {
         </div>
       </div>
 
-      <div className="topbar-title-row">
-        <h1 className="topbar-title">{title || 'Dashboard'}</h1>
-      </div>
+      <nav className="topbar-title-row" aria-label="Breadcrumb">
+        {group && (
+          <>
+            <span className="topbar-breadcrumb-group">{group}</span>
+            <span className="topbar-breadcrumb-sep" aria-hidden="true">/</span>
+          </>
+        )}
+        <span className="topbar-title">{title || 'Dashboard'}</span>
+      </nav>
     </header>
   );
 }

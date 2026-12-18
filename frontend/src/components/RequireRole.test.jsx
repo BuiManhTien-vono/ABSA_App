@@ -2,15 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import RequireRole from './RequireRole';
-import { AuthContext } from '../context/auth';
+import { AuthContext, ROUTE_ROLES } from '../context/auth';
 
-function renderAs(role) {
+function renderAs(role, path = '/users', allowedRoles = ['ADMIN']) {
   return render(
     <AuthContext.Provider value={{ user: role ? { role } : null, ready: true }}>
-      <MemoryRouter initialEntries={['/users']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route element={<RequireRole allowedRoles={['ADMIN']} />}>
-            <Route path="/users" element={<div>USERS PAGE</div>} />
+          <Route element={<RequireRole allowedRoles={allowedRoles} />}>
+            <Route path={path} element={<div>ALLOWED PAGE</div>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -21,11 +21,20 @@ function renderAs(role) {
 describe('RequireRole', () => {
   it('lets ADMIN in', () => {
     renderAs('ADMIN');
-    expect(screen.getByText('USERS PAGE')).toBeTruthy();
+    expect(screen.getByText('ALLOWED PAGE')).toBeTruthy();
   });
   it.each(['CSKH_STAFF', 'STORE_MANAGER'])('blocks %s with 403', (role) => {
     renderAs(role);
-    expect(screen.queryByText('USERS PAGE')).toBeNull();
+    expect(screen.queryByText('ALLOWED PAGE')).toBeNull();
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+  it.each(['/connect', '/templates'])('lets SUPER_ADMIN access %s', (path) => {
+    renderAs('SUPER_ADMIN', path, ROUTE_ROLES[path]);
+    expect(screen.getByText('ALLOWED PAGE')).toBeTruthy();
+  });
+  it.each(['/connect', '/templates'])('blocks CSKH_STAFF from %s with 403', (path) => {
+    renderAs('CSKH_STAFF', path, ROUTE_ROLES[path]);
+    expect(screen.queryByText('ALLOWED PAGE')).toBeNull();
     expect(screen.getByRole('alert')).toBeTruthy();
   });
 });

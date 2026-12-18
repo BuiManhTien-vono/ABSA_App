@@ -258,7 +258,8 @@
 }
 
 .ticket-filter-chip {
-  padding: 6px 14px;
+  padding: 5px 11px;
+  white-space: nowrap;
   border-radius: var(--radius-full);
   border: 1px solid var(--surface-200);
   background: var(--surface-0);

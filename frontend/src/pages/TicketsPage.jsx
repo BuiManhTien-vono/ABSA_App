@@ -1,11 +1,14 @@
-import { useState, useMemo } from 'react';
+import { useContext, useState, useMemo } from 'react';
 import {
   Headset, CheckCircle2, Clock, LayoutGrid, Table2, X, Store, ArrowLeft, ChevronRight,
   CircleAlert, Sparkles, Database, AlertCircle, MessageSquare, Send
 } from 'lucide-react';
 import ticketService from '../services/ticketService';
 import storeService from '../services/storeService';
+import userService from '../services/userService';
 import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
+import { useGlobalFilter } from '../context/GlobalFilterContext';
+import { AuthContext } from '../context/auth';
 import './TicketsPage.css';
 
 const PLATFORM_STYLE = {
@@ -89,7 +92,8 @@ function mapTicketDto(t) {
     reviewComment: t.reviewComment ?? t.review_comment ?? '',
     productName: t.productName ?? t.product_name ?? '',
     storeName: t.storeName ?? t.store_name ?? '',
-    assignedToName: t.assignedToName ?? t.assigned_to_name ?? '',
+    assignedToId: t.assignedToUserId ?? t.assigned_to_user_id ?? t.assignedToId ?? t.assigned_to_id ?? null,
+    assignedToName: t.assignedToUserName ?? t.assigned_to_user_name ?? t.assignedToName ?? t.assigned_to_name ?? '',
     createdAt: t.createdAt ?? t.created_at ?? null,
     resolvedAt: t.resolvedAt ?? t.resolved_at ?? null,
     resolutionNotes: t.resolutionNotes ?? t.resolution_notes ?? '',
@@ -115,13 +119,32 @@ function formatSlaCountdown(dueAt, isBreached, status) {
 
 export default function TicketsPage() {
   const queryClient = useAppQueryClient();
+  const user = useContext(AuthContext)?.user ?? null;
+  const { activePlatformCodes, isWithinPeriod } = useGlobalFilter();
   const [seeding, setSeeding] = useState(false);
   const [mutationError, setMutationError] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState('ALL');
   const [selectedStoreId, setSelectedStoreId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [assigneeFilter, setAssigneeFilter] = useState('ALL'); // 'ALL' | 'MINE' | 'UNASSIGNED'
   const [selectedTicket, setSelectedTicket] = useState(null);
+  const [assigningTicket, setAssigningTicket] = useState(false);
+
+  const usersQuery = useAppQuery({
+    queryKey: ['ticket-assignable-users'],
+    queryFn: async () => {
+      try {
+        const res = await userService.getUsers({ pageSize: 100 });
+        return Array.isArray(res) ? res : (res?.items ?? []);
+      } catch {
+        return [];
+      }
+    },
+  });
+  const assignableUsers = usersQuery.data ?? [];
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const [draftStatus, setDraftStatus] = useState('OPEN');
+  const [savingTicket, setSavingTicket] = useState(false);
   const [comments, setComments] = useState([]);
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
@@ -153,13 +176,15 @@ export default function TicketsPage() {
   });
 
   const stores = useMemo(
-    () => (Array.isArray(storesQuery.data?.items) ? storesQuery.data.items.map(normalizeStore) : []),
-    [storesQuery.data]
+    () => (Array.isArray(storesQuery.data?.items) ? storesQuery.data.items.map(normalizeStore) : [])
+      .filter((s) => !s.platformCode || activePlatformCodes.has(s.platformCode)),
+    [storesQuery.data, activePlatformCodes]
   );
 
   const tickets = useMemo(
-    () => (Array.isArray(ticketsQuery.data?.items) ? ticketsQuery.data.items.map(mapTicketDto) : []),
-    [ticketsQuery.data]
+    () => (Array.isArray(ticketsQuery.data?.items) ? ticketsQuery.data.items.map(mapTicketDto) : [])
+      .filter((t) => (!t.platformCode || activePlatformCodes.has(t.platformCode)) && isWithinPeriod(t.createdAt)),
+    [ticketsQuery.data, activePlatformCodes, isWithinPeriod]
   );
 
   const serverStats = statsQuery.data ?? null;
@@ -280,6 +305,7 @@ export default function TicketsPage() {
 
   async function openTicketDetail(ticket) {
     setSelectedTicket(ticket);
+    setDraftStatus(ticket.status || 'OPEN');
     setResolutionNotes(ticket.resolutionNotes || '');
     setComments([]);
     try {
@@ -290,6 +316,7 @@ export default function TicketsPage() {
       if (detail) {
         const mapped = mapTicketDto(detail);
         setSelectedTicket((prev) => (prev && prev.id === ticket.id ? { ...prev, ...mapped } : prev));
+        if (mapped.status) setDraftStatus(mapped.status);
         if (mapped.resolutionNotes) {
           setResolutionNotes(mapped.resolutionNotes);
         }
@@ -318,17 +345,24 @@ export default function TicketsPage() {
     }
   }
 
-  async function handleResolve(e) {
+  async function handleSaveTicket(e) {
     e.preventDefault();
-    if (!selectedTicket || !resolutionNotes.trim()) return;
+    if (!selectedTicket) return;
+    setSavingTicket(true);
     try {
-      await ticketService.resolveTicket(selectedTicket.id, resolutionNotes);
+      const trimmedNotes = resolutionNotes.trim();
+      if (draftStatus === 'RESOLVED') {
+        await ticketService.resolveTicket(selectedTicket.id, trimmedNotes);
+      } else if (draftStatus !== selectedTicket.status) {
+        await ticketService.updateStatus(selectedTicket.id, draftStatus);
+      }
       await loadData();
-      alert('Đã giải quyết ticket thành công!');
       setSelectedTicket(null);
       setResolutionNotes('');
     } catch (err) {
-      alert('Lỗi: ' + (err?.message || 'Không thể giải quyết ticket'));
+      alert('Lỗi: ' + (err?.message || 'Không thể lưu thay đổi ticket'));
+    } finally {
+      setSavingTicket(false);
     }
   }
 
@@ -343,6 +377,29 @@ export default function TicketsPage() {
     } catch (err) {
       console.error(err);
       alert('Không thể cập nhật trạng thái: ' + (err?.message || 'Lỗi máy chủ'));
+    }
+  }
+
+  async function handleAssignTicket(ticketId, userIdValue) {
+    const userId = userIdValue ? String(userIdValue).trim() : '';
+    if (!userId) return;
+    const matchedUser = assignableUsers.find((u) => String(u.id) === userId);
+    const assignedName = matchedUser ? (matchedUser.fullName ?? matchedUser.full_name ?? matchedUser.username ?? '') : '';
+
+    setAssigningTicket(true);
+    try {
+      await ticketService.assignTicket(ticketId, userId);
+      setSelectedTicket((prev) => (
+        prev && prev.id === ticketId
+          ? { ...prev, assignedToId: userId, assignedToName: assignedName }
+          : prev
+      ));
+      await loadData();
+    } catch (err) {
+      console.error(err);
+      alert('Không thể phân công nhân viên: ' + (err?.message || 'Lỗi máy chủ'));
+    } finally {
+      setAssigningTicket(false);
     }
   }
 
@@ -369,7 +426,35 @@ export default function TicketsPage() {
     { key: 'sla', label: 'Vi Phạm SLA', value: slaBreachedCount, cls: 'ticket-stat-card--urgent' },
   ];
 
-  const filteredTickets = statusFilter ? scopedTickets.filter((t) => t.status === statusFilter) : scopedTickets;
+  const currentUserId = String(user?.id ?? user?.userId ?? user?.user_id ?? '').trim().toLowerCase();
+  const currentUserName = String(user?.fullName ?? user?.full_name ?? user?.email ?? '').trim().toLowerCase();
+  const isAssignedToMe = (t) => {
+    const tid = String(t.assignedToId ?? '').trim().toLowerCase();
+    if (currentUserId && tid) return tid === currentUserId;
+    const tname = String(t.assignedToName ?? '').trim().toLowerCase();
+    return Boolean(currentUserName && tname && tname === currentUserName);
+  };
+
+  const mineCount = useMemo(
+    () => scopedTickets.filter(isAssignedToMe).length,
+    [scopedTickets, currentUserId, currentUserName]
+  );
+  const unassignedCount = useMemo(
+    () => scopedTickets.filter((t) => !t.assignedToId && !t.assignedToName).length,
+    [scopedTickets]
+  );
+
+  const assigneeScopedTickets = useMemo(() => {
+    if (assigneeFilter === 'MINE') {
+      return scopedTickets.filter(isAssignedToMe);
+    }
+    if (assigneeFilter === 'UNASSIGNED') {
+      return scopedTickets.filter((t) => !t.assignedToId && !t.assignedToName);
+    }
+    return scopedTickets;
+  }, [scopedTickets, assigneeFilter, currentUserId, currentUserName]);
+
+  const filteredTickets = statusFilter ? assigneeScopedTickets.filter((t) => t.status === statusFilter) : assigneeScopedTickets;
 
   const groupedTickets = {};
   KANBAN_COLUMNS.forEach((col) => { groupedTickets[col.key] = []; });
@@ -587,7 +672,7 @@ export default function TicketsPage() {
       <div className="tickets-toolbar">
         <div className="tickets-toolbar__filters">
           {['', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((f) => {
-            const count = f ? scopedTickets.filter((t) => t.status === f).length : scopedTickets.length;
+            const count = f ? assigneeScopedTickets.filter((t) => t.status === f).length : assigneeScopedTickets.length;
             return (
               <button
                 key={f || 'all'}
@@ -598,6 +683,23 @@ export default function TicketsPage() {
               </button>
             );
           })}
+          <span style={{ width: 1, height: 20, background: 'var(--surface-200)', margin: '0 2px', alignSelf: 'center' }} aria-hidden="true" />
+          <div style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }} role="group" aria-label="Lọc theo người phụ trách">
+            {[
+              { key: 'ALL', label: 'Mọi người', count: scopedTickets.length },
+              { key: 'MINE', label: 'Của tôi', count: mineCount },
+              { key: 'UNASSIGNED', label: 'Chưa gán', count: unassignedCount },
+            ].map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                className={`ticket-filter-chip ${assigneeFilter === opt.key ? 'active' : ''}`}
+                onClick={() => setAssigneeFilter(opt.key)}
+              >
+                {opt.label} ({opt.count})
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="tickets-view-toggle">
@@ -816,6 +918,36 @@ export default function TicketsPage() {
               <div style={{ fontSize: 13, color: 'var(--surface-800)', marginBottom: 4 }}>
                 Khách hàng: <strong>{selectedTicket.customerName}</strong> · Sản phẩm: <strong>{selectedTicket.productName || 'Sản phẩm'}</strong>
               </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                <label htmlFor="ticket-assign-select" style={{ fontSize: 12, fontWeight: 700, color: 'var(--surface-600)' }}>
+                  Nhân viên CSKH phụ trách:
+                </label>
+                <select
+                  id="ticket-assign-select"
+                  className="filter-select"
+                  aria-label="Phân công nhân viên CSKH"
+                  value={selectedTicket.assignedToId ?? ''}
+                  disabled={assigningTicket}
+                  onChange={(e) => handleAssignTicket(selectedTicket.id, e.target.value)}
+                  style={{ minWidth: 220, height: 32, fontSize: 12 }}
+                >
+                  <option value="">-- Chưa phân công --</option>
+                  {assignableUsers.map((u) => {
+                    const displayName = u.fullName ?? u.full_name ?? u.username ?? `User #${u.id}`;
+                    const roleLabel = u.role ? ` (${u.role})` : '';
+                    return (
+                      <option key={u.id} value={u.id}>
+                        {displayName}{roleLabel}
+                      </option>
+                    );
+                  })}
+                </select>
+                {selectedTicket.assignedToName && assignableUsers.length === 0 && (
+                  <span style={{ fontSize: 12, color: 'var(--surface-700)', fontWeight: 600 }}>
+                    Đang gán: {selectedTicket.assignedToName}
+                  </span>
+                )}
+              </div>
               <div style={{ marginTop: 6, fontSize: 13, fontStyle: 'italic', color: 'var(--surface-700)', background: '#fff', padding: 10, borderRadius: 'var(--radius-sm)', border: '1px solid var(--surface-200)' }}>
                 <span style={{ color: '#f59e0b', fontWeight: 700, marginRight: 6 }}>{'⭐'.repeat(selectedTicket.reviewRating || 0)}</span>
                 &quot;{selectedTicket.reviewComment}&quot;
@@ -827,31 +959,30 @@ export default function TicketsPage() {
               )}
             </div>
 
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--surface-700)', marginBottom: 6 }}>
-                Chuyển Trạng Thái Ticket
-              </label>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`btn btn--sm ${selectedTicket.status === st ? 'btn--primary' : 'btn--secondary'}`}
-                    onClick={(e) => handleStatusChange(selectedTicket.id, st, e)}
-                  >
-                    {st}
-                  </button>
-                ))}
+            <form onSubmit={handleSaveTicket}>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--surface-700)', marginBottom: 6 }}>
+                  Chuyển Trạng Thái Ticket
+                </label>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      className={`btn btn--sm ${draftStatus === st ? 'btn--primary' : 'btn--secondary'}`}
+                      onClick={() => setDraftStatus(st)}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
 
-            <form onSubmit={handleResolve}>
               <div className="tpl-form__group">
-                <label className="tpl-form__label">Ghi chú giải quyết / Phương án xử lý CSKH</label>
+                <label className="tpl-form__label">Ghi chú giải quyết / Phương án xử lý CSKH (tùy chọn)</label>
                 <textarea
                   className="input"
                   rows={4}
-                  required
                   value={resolutionNotes}
                   onChange={(e) => setResolutionNotes(e.target.value)}
                   placeholder="Ví dụ: Đã gọi điện xin lỗi khách hàng, đổi lại sản phẩm mới và tặng voucher 20k..."
@@ -861,8 +992,8 @@ export default function TicketsPage() {
 
               <div className="tpl-form__actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                 <button type="button" className="btn btn--secondary" onClick={() => setSelectedTicket(null)}>Đóng</button>
-                <button type="submit" className="btn btn--primary">
-                  <CheckCircle2 size={14} /> Xử lý &amp; Đánh dấu Đã giải quyết
+                <button type="submit" className="btn btn--primary" disabled={savingTicket}>
+                  <CheckCircle2 size={14} /> {savingTicket ? 'Đang lưu...' : 'Lưu thay đổi'}
                 </button>
               </div>
             </form>

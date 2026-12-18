@@ -1,5 +1,5 @@
 // src/pages/OverviewPage.jsx - HIGEN-ABSA 2.0 Aspect Intelligence Studio
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import {
   CartesianGrid,
   Cell,
@@ -17,28 +17,28 @@ import {
   AlertCircle,
   CalendarDays,
   CircleCheck,
+  Download,
+  FileText,
   Link2,
   MessageSquare,
   Package,
   Pause,
   Play,
   FileSpreadsheet,
-  Download,
-  FileText,
   Sparkles,
   Search,
-  Trash2,
   Database,
 } from 'lucide-react';
 import dashboardService from '../services/dashboardService';
+import { TOPBAR_PLATFORMS, useGlobalFilter } from '../context/GlobalFilterContext';
+import { AuthContext } from '../context/auth';
 import storeService from '../services/storeService';
 import reportService from '../services/reportService';
 import ExcelUploadModal from '../components/ExcelUploadModal';
 import AspectMatrix from '../components/AspectMatrix';
 import AiInsightCard from '../components/AiInsightCard';
 import KeywordCloudWidget from '../components/KeywordCloudWidget';
-import { AuthContext } from '../context/auth';
-import { useAppQuery, useAppQueryClient, useAppMutation } from '../lib/queryClient';
+import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import './OverviewPage.css';
 
 const PLATFORM_COLORS = {
@@ -72,15 +72,13 @@ function TrendTooltip({ active, payload, label }) {
 export default function OverviewPage() {
   const queryClient = useAppQueryClient();
   const user = useContext(AuthContext)?.user;
-  const canExport = user?.role !== 'CSKH_STAFF';
   const [isPaused, setIsPaused] = useState(false);
   const [excelAspectsOverride, setExcelAspectsOverride] = useState(null);
   const [selectedAspect, setSelectedAspect] = useState(null);
   const [searchKeyword, setSearchKeyword] = useState('');
+  const { activePlatforms, activePlatformCodes, togglePlatform, period, setPeriod } = useGlobalFilter();
   const [sentimentFilter, setSentimentFilter] = useState('ALL');
   const [selectedStoreId, setSelectedStoreId] = useState('');
-  const [exportFrom, setExportFrom] = useState('');
-  const [exportTo, setExportTo] = useState('');
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
 
   const storesQuery = useAppQuery({
@@ -89,16 +87,69 @@ export default function OverviewPage() {
   });
   const storesList = storesQuery.data?.items || (Array.isArray(storesQuery.data) ? storesQuery.data : []);
 
+  const filteredStores = useMemo(() => {
+    if (activePlatformCodes.size === 0 || activePlatformCodes.size === TOPBAR_PLATFORMS.length) {
+      return storesList;
+    }
+    return storesList.filter((st) => {
+      const code = (st.platformCode || st.platform_code || st.platform?.code || '').toUpperCase();
+      return !code || activePlatformCodes.has(code);
+    });
+  }, [storesList, activePlatformCodes]);
+
+  useEffect(() => {
+    if (selectedStoreId && !filteredStores.some((st) => String(st.id) === String(selectedStoreId))) {
+      setSelectedStoreId('');
+      setExcelAspectsOverride(null);
+    }
+  }, [filteredStores, selectedStoreId]);
+
+  const days = Number(period) || 7;
+  const platformCodeParam = useMemo(() => {
+    if (activePlatformCodes.size === 0 || activePlatformCodes.size === TOPBAR_PLATFORMS.length) {
+      return '';
+    }
+    return Array.from(activePlatformCodes).sort().join(',');
+  }, [activePlatformCodes]);
+
+  const dateFromIso = useMemo(() => {
+    const d = new Date(Date.now() - days * 86400000);
+    d.setUTCHours(0, 0, 0, 0);
+    return d.toISOString();
+  }, [days]);
+
+  const selectedStoreObj = storesList.find((st) => String(st.id) === String(selectedStoreId));
+  const contextPlatformLabel = selectedStoreObj
+    ? (selectedStoreObj.platformName || selectedStoreObj.platform_name || selectedStoreObj.platform?.name || '')
+    : activePlatforms.length === TOPBAR_PLATFORMS.length || activePlatforms.length === 0
+      ? 'Tất cả sàn'
+      : activePlatforms.join(', ');
+  const contextStoreLabel = selectedStoreObj
+    ? (selectedStoreObj.storeName || selectedStoreObj.store_name)
+    : 'Tất cả gian hàng';
+  const contextBadgeText = [contextPlatformLabel, contextStoreLabel, `${days} ngày gần đây`]
+    .filter(Boolean)
+    .join(' · ');
+
   const dashboardQuery = useAppQuery({
-    queryKey: ['dashboard', selectedStoreId || ''],
+    queryKey: ['dashboard', selectedStoreId || '', period, platformCodeParam],
     queryFn: async () => {
+      const commonParams = {
+        ...(selectedStoreId ? { storeId: selectedStoreId } : {}),
+        ...(platformCodeParam ? { platformCode: platformCodeParam } : {}),
+        dateFrom: dateFromIso,
+      };
+      const extraFilter = {
+        ...(platformCodeParam ? { platformCode: platformCodeParam } : {}),
+        dateFrom: dateFromIso,
+      };
       const [kpiRes, trendRes, platformRes, spikesRes, recentRes, aspectRes] = await Promise.allSettled([
-        dashboardService.getKpi(),
-        dashboardService.getSentimentTrend({ groupBy: 'day' }),
-        dashboardService.getPlatformDistribution(),
-        dashboardService.getNegativeSpikes(7),
-        dashboardService.getRecentReviews(25),
-        dashboardService.getAspectSummary(selectedStoreId || null),
+        dashboardService.getKpi(commonParams),
+        dashboardService.getSentimentTrend({ groupBy: 'day', days, ...commonParams }),
+        dashboardService.getPlatformDistribution(commonParams),
+        dashboardService.getNegativeSpikes(days, selectedStoreId || null, platformCodeParam ? { platformCode: platformCodeParam } : {}),
+        dashboardService.getRecentReviews(25, selectedStoreId || null, extraFilter),
+        dashboardService.getAspectSummary(selectedStoreId || null, extraFilter),
       ]);
 
       return {
@@ -112,11 +163,13 @@ export default function OverviewPage() {
           }))
           : [],
         platformData: platformRes.status === 'fulfilled'
-          ? (platformRes.value || []).map((p) => ({
-            name: p.platform_name ?? p.platformName ?? p.platform_code ?? p.platformCode ?? 'Sàn TMĐT',
-            value: p.percentage ?? 0,
-            color: PLATFORM_COLORS[p.platform_code ?? p.platformCode] || '#8884d8',
-          }))
+          ? (platformRes.value || [])
+            .map((p) => ({
+              name: p.platform_name ?? p.platformName ?? p.platform_code ?? p.platformCode ?? 'Sàn TMĐT',
+              value: p.percentage ?? 0,
+              color: PLATFORM_COLORS[p.platform_code ?? p.platformCode] || '#8884d8',
+            }))
+            .filter((p) => activePlatforms.some((ap) => ap.toLowerCase() === p.name.toLowerCase()))
           : [],
         spikes: spikesRes.status === 'fulfilled'
           ? (spikesRes.value || []).map((s) => ({
@@ -151,26 +204,6 @@ export default function OverviewPage() {
   const spikes = dashboardQuery.data?.spikes ?? [];
   const recentReviews = dashboardQuery.data?.recentReviews ?? [];
   const excelAspects = excelAspectsOverride ?? dashboardQuery.data?.aspects ?? [];
-
-  const deleteStoreMutation = useAppMutation({
-    mutationFn: (storeId) => storeService.deleteStore(storeId),
-    onSuccess: () => {
-      setSelectedStoreId('');
-      setExcelAspectsOverride(null);
-      queryClient.invalidateQueries({ queryKey: ['stores'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-    },
-  });
-
-  const handleDeleteStore = async (storeId) => {
-    if (!storeId) return;
-    if (!window.confirm('Bạn có chắc chắn muốn xóa tập dữ liệu / file Excel này cùng toàn bộ đánh giá liên quan?')) return;
-    try {
-      await deleteStoreMutation.mutateAsync(storeId);
-    } catch (err) {
-      alert('Không thể xóa tập dữ liệu: ' + err.message);
-    }
-  };
 
   const todayReviews = kpi?.today_reviews ?? kpi?.todayReviews ?? 0;
   const todayChange = kpi?.today_change_percent ?? kpi?.todayChangePercent ?? 0;
@@ -251,41 +284,62 @@ export default function OverviewPage() {
             Phân tích File Excel Đánh giá
           </button>
 
-          {canExport && (
-            <>
+          {user?.role !== 'CSKH_STAFF' && (
+            <div style={{ display: 'inline-flex', gap: '6px' }}>
               <button
-                className="overview-hero-excel-btn"
                 type="button"
-                style={{ background: '#0f766e', borderColor: '#0d9488' }}
+                aria-label="Xuất báo cáo Excel"
                 onClick={() => reportService.downloadExport('xlsx', {
+                  from: dateFromIso || undefined,
                   storeId: selectedStoreId || undefined,
-                  from: exportFrom || undefined,
-                  to: exportTo || undefined,
-                }).catch((err) => alert(err.message))}
+                })}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.25)',
+                  background: 'rgba(255,255,255,0.12)',
+                  color: '#ffffff',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
               >
-                <Download size={15} />
-                Xuất Excel BI
+                <Download size={14} />
+                Xuất Excel
               </button>
-
               <button
-                className="overview-hero-excel-btn"
                 type="button"
-                style={{ background: '#b91c1c', borderColor: '#dc2626' }}
+                aria-label="Xuất báo cáo PDF"
                 onClick={() => reportService.downloadExport('pdf', {
+                  from: dateFromIso || undefined,
                   storeId: selectedStoreId || undefined,
-                  from: exportFrom || undefined,
-                  to: exportTo || undefined,
-                }).catch((err) => alert(err.message))}
+                })}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.25)',
+                  background: 'rgba(255,255,255,0.12)',
+                  color: '#ffffff',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
               >
-                <FileText size={15} />
+                <FileText size={14} />
                 Xuất PDF
               </button>
-            </>
+            </div>
           )}
         </div>
       </div>
 
-      {/* Excel Dataset Management Toolbar */}
+      {/* Quick Filter Bar: Platform + Store + Period + Context Badge */}
       <div style={{
         background: '#ffffff',
         border: '1px solid #e2e8f0',
@@ -293,86 +347,112 @@ export default function OverviewPage() {
         padding: '12px 18px',
         marginBottom: '20px',
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '12px',
-        flexWrap: 'wrap',
+        flexDirection: 'column',
+        gap: '10px',
         boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <Database size={16} className="text-indigo-600" />
-          <strong style={{ fontSize: '0.85rem', color: '#1e293b' }}>Lịch sử Tập dữ liệu / Gian hàng:</strong>
-          <select
-            value={selectedStoreId}
-            onChange={(e) => {
-              const val = e.target.value;
-              setSelectedStoreId(val);
-              setExcelAspectsOverride(null);
-            }}
-            style={{
-              padding: '6px 12px',
-              borderRadius: '8px',
-              border: '1px solid #cbd5e1',
-              fontSize: '0.82rem',
-              fontWeight: 500,
-              color: '#0f172a',
-              background: '#f8fafc',
-              minWidth: '280px'
-            }}
-          >
-            <option value="">Tất cả tập dữ liệu (Tổng hợp SQL Database)</option>
-            {storesList.map((st) => (
-              <option key={st.id} value={st.id}>
-                {st.storeName || st.store_name} ({st.reviewCount ?? st.review_count ?? 0} đánh giá)
-              </option>
-            ))}
-          </select>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <Database size={16} className="text-indigo-600" />
+            <strong style={{ fontSize: '0.84rem', color: '#1e293b' }}>Sàn TMĐT:</strong>
+            {TOPBAR_PLATFORMS.map((p) => {
+              const active = activePlatforms.includes(p.name);
+              return (
+                <button
+                  key={p.code}
+                  type="button"
+                  onClick={() => togglePlatform(p.name)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    border: `1px solid ${active ? '#4f46e5' : '#cbd5e1'}`,
+                    background: active ? '#eef2ff' : '#f8fafc',
+                    color: active ? '#3730a3' : '#64748b',
+                    fontSize: '0.78rem',
+                    fontWeight: active ? 600 : 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
 
-          {canExport && (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginLeft: 8 }}>
-              <CalendarDays size={15} className="text-slate-500" />
-              <input
-                type="date"
-                aria-label="Từ ngày xuất báo cáo"
-                value={exportFrom}
-                onChange={(e) => setExportFrom(e.target.value)}
-                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
-              <span style={{ fontSize: '0.8rem', color: '#64748b' }}>đến</span>
-              <input
-                type="date"
-                aria-label="Đến ngày xuất báo cáo"
-                value={exportTo}
-                onChange={(e) => setExportTo(e.target.value)}
-                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
-            </div>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} role="group" aria-label="Khoảng thời gian">
+            <CalendarDays size={15} style={{ color: '#64748b' }} />
+            {['7', '30', '90'].map((d) => {
+              const active = String(period) === d;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setPeriod(d)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                    border: `1px solid ${active ? '#4f46e5' : '#cbd5e1'}`,
+                    background: active ? '#4f46e5' : '#ffffff',
+                    color: active ? '#ffffff' : '#334155',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {d} ngày
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {selectedStoreId && (
-          <button
-            type="button"
-            onClick={() => handleDeleteStore(selectedStoreId)}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '0.84rem', color: '#1e293b' }}>Gian hàng:</strong>
+            <select
+              value={selectedStoreId}
+              onChange={(e) => {
+                setSelectedStoreId(e.target.value);
+                setExcelAspectsOverride(null);
+              }}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                fontSize: '0.82rem',
+                fontWeight: 500,
+                color: '#0f172a',
+                background: '#f8fafc',
+                minWidth: '280px'
+              }}
+            >
+              <option value="">Tất cả gian hàng ({filteredStores.length} shop)</option>
+              {filteredStores.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.storeName || st.store_name} ({st.reviewCount ?? st.review_count ?? 0} đánh giá)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <span
+            data-testid="overview-context-badge"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              padding: '6px 12px',
+              padding: '5px 12px',
+              borderRadius: '999px',
+              background: '#f1f5f9',
+              border: '1px solid #e2e8f0',
               fontSize: '0.78rem',
               fontWeight: 600,
-              color: '#dc2626',
-              background: '#fee2e2',
-              border: '1px solid #fca5a5',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              transition: 'all 0.15s'
+              color: '#334155',
             }}
           >
-            <Trash2 size={13} />
-            Xóa Tập Dữ Liệu Này
-          </button>
-        )}
+            Đang xem: {contextBadgeText}
+          </span>
+        </div>
       </div>
 
       {/* KPI Cards Grid */}
@@ -405,7 +485,7 @@ export default function OverviewPage() {
       <AiInsightCard spikes={spikes} />
 
       {/* P2-RPT-01: Word Cloud / Top Keywords Analytics */}
-      <KeywordCloudWidget storeId={selectedStoreId} />
+      <KeywordCloudWidget storeId={selectedStoreId} platformCode={platformCodeParam} dateFrom={dateFromIso} />
 
       {/* Charts Grid */}
       <section className="overview-chart-grid" aria-label="Biểu đồ phản hồi">
@@ -598,13 +678,12 @@ export default function OverviewPage() {
                   <div className="overview-review-content">
                     <div className="overview-review-meta">
                       <strong>{review?.customerName || 'Khách hàng'}</strong>
-                      <span className={`overview-sentiment ${
-                        sentimentStr === 'NEU' ? 'overview-sentiment--neutral' :
+                      <span className={`overview-sentiment ${sentimentStr === 'NEU' ? 'overview-sentiment--neutral' :
                         sentimentStr === 'NEG' ? 'overview-sentiment--negative' : ''
-                      }`}>
+                        }`}>
                         {sentimentStr === 'POS' ? 'Tích cực' :
-                         sentimentStr === 'NEU' ? 'Trung tính' :
-                         sentimentStr === 'NEG' ? 'Tiêu cực' : 'Chưa phân tích'}
+                          sentimentStr === 'NEU' ? 'Trung tính' :
+                            sentimentStr === 'NEG' ? 'Tiêu cực' : 'Chưa phân tích'}
                       </span>
                       <span className="overview-platform-pill">{review?.storeName || 'Sàn TMĐT'}</span>
                       <time>{formattedTime}</time>
