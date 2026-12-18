@@ -1,5 +1,5 @@
 // src/pages/OverviewPage.jsx - HIGEN-ABSA 2.0 Aspect Intelligence Studio
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import {
   CartesianGrid,
   Cell,
@@ -17,6 +17,8 @@ import {
   AlertCircle,
   CalendarDays,
   CircleCheck,
+  Download,
+  FileText,
   Link2,
   MessageSquare,
   Package,
@@ -29,7 +31,9 @@ import {
 } from 'lucide-react';
 import dashboardService from '../services/dashboardService';
 import { TOPBAR_PLATFORMS, useGlobalFilter } from '../context/GlobalFilterContext';
+import { AuthContext } from '../context/auth';
 import storeService from '../services/storeService';
+import reportService from '../services/reportService';
 import ExcelUploadModal from '../components/ExcelUploadModal';
 import AspectMatrix from '../components/AspectMatrix';
 import AiInsightCard from '../components/AiInsightCard';
@@ -67,6 +71,7 @@ function TrendTooltip({ active, payload, label }) {
 
 export default function OverviewPage() {
   const queryClient = useAppQueryClient();
+  const user = useContext(AuthContext)?.user;
   const [isPaused, setIsPaused] = useState(false);
   const [excelAspectsOverride, setExcelAspectsOverride] = useState(null);
   const [selectedAspect, setSelectedAspect] = useState(null);
@@ -278,6 +283,59 @@ export default function OverviewPage() {
             <FileSpreadsheet size={16} />
             Phân tích File Excel Đánh giá
           </button>
+
+          {user?.role !== 'CSKH_STAFF' && (
+            <div style={{ display: 'inline-flex', gap: '6px' }}>
+              <button
+                type="button"
+                aria-label="Xuất báo cáo Excel"
+                onClick={() => reportService.downloadExport('xlsx', {
+                  from: dateFromIso || undefined,
+                  storeId: selectedStoreId || undefined,
+                })}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.25)',
+                  background: 'rgba(255,255,255,0.12)',
+                  color: '#ffffff',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Download size={14} />
+                Xuất Excel
+              </button>
+              <button
+                type="button"
+                aria-label="Xuất báo cáo PDF"
+                onClick={() => reportService.downloadExport('pdf', {
+                  from: dateFromIso || undefined,
+                  storeId: selectedStoreId || undefined,
+                })}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.25)',
+                  background: 'rgba(255,255,255,0.12)',
+                  color: '#ffffff',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <FileText size={14} />
+                Xuất PDF
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

@@ -54,14 +54,15 @@ describe('Reporting & Governance Module - Overview, AuditLogs & Settings', () =>
     });
 
     expect((await screen.findAllByText('Sạc dự phòng 20000mAh')).length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByLabelText('Từ ngày xuất báo cáo')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Xuất báo cáo Excel/i })).not.toBeInTheDocument();
     unmount();
 
     renderWithReportingContext(<OverviewPage />, {
       user: { id: 'u-admin', email: 'admin@higen.vn', role: 'ADMIN' },
     });
 
-    expect(await screen.findByLabelText('Từ ngày xuất báo cáo')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Xuất báo cáo Excel/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Xuất báo cáo PDF/i })).toBeInTheDocument();
   });
 
   it('[TC-FE-REP-02] OverviewPage reuses TanStack Query cache on remount and refetches on invalidateQueries', async () => {
@@ -86,30 +87,24 @@ describe('Reporting & Governance Module - Overview, AuditLogs & Settings', () =>
     });
   });
 
-  it('[TC-FE-REP-03] OverviewPage deletes selected store after confirmation', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const fetchMock = setupOverviewFetch((url, opts = {}) => {
-      if (String(url).includes('/api/v1/stores/st-1') && (opts.method || 'GET').toUpperCase() === 'DELETE') {
-        return createJsonResponse({ deleted: true });
-      }
-      return null;
-    });
+  it('[TC-FE-REP-03] OverviewPage syncs store filter across dashboard KPI and context badge without destructive delete button', async () => {
+    const fetchMock = setupOverviewFetch();
 
     renderWithReportingContext(<OverviewPage />);
 
-    const select = await screen.findByDisplayValue('Tất cả tập dữ liệu (Tổng hợp SQL Database)');
+    const select = await screen.findByDisplayValue(/Tất cả gian hàng/i);
     await waitFor(() => {
       expect(screen.getByText(/Shopee Mall Chính Hãng/)).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /Xóa Tập Dữ Liệu Này/i })).not.toBeInTheDocument();
+
     fireEvent.change(select, { target: { value: 'st-1' } });
 
-    const delBtn = await screen.findByRole('button', { name: /Xóa Tập Dữ Liệu Này/i });
-    fireEvent.click(delBtn);
-
     await waitFor(() => {
+      expect(screen.getByTestId('overview-context-badge').textContent).toMatch(/Shopee Mall Chính Hãng/);
       expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/api/v1/stores/st-1'),
-        expect.objectContaining({ method: 'DELETE' })
+        expect.stringContaining('/api/v1/dashboard/kpi?storeId=st-1'),
+        expect.anything()
       );
     });
   });

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useContext, useState, useMemo } from 'react';
 import {
   Headset, CheckCircle2, Clock, LayoutGrid, Table2, X, Store, ArrowLeft, ChevronRight,
   CircleAlert, Sparkles, Database, AlertCircle, MessageSquare, Send
@@ -8,7 +8,7 @@ import storeService from '../services/storeService';
 import userService from '../services/userService';
 import { useAppQuery, useAppQueryClient } from '../lib/queryClient';
 import { useGlobalFilter } from '../context/GlobalFilterContext';
-import { useAuth } from '../context/auth';
+import { AuthContext } from '../context/auth';
 import './TicketsPage.css';
 
 const PLATFORM_STYLE = {
@@ -119,7 +119,7 @@ function formatSlaCountdown(dueAt, isBreached, status) {
 
 export default function TicketsPage() {
   const queryClient = useAppQueryClient();
-  const { user } = useAuth();
+  const user = useContext(AuthContext)?.user ?? null;
   const { activePlatformCodes, isWithinPeriod } = useGlobalFilter();
   const [seeding, setSeeding] = useState(false);
   const [mutationError, setMutationError] = useState('');

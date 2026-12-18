@@ -50,37 +50,19 @@ function normalizeProfile(prev, profile) {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(loadStoredUser);
   const [loading, setLoading] = useState(false);
-  const [ready, setReady] = useState(() => !localStorage.getItem('absa_token'));
-
-  // Đồng bộ profile từ /auth/me khi khởi động (role/is_active có thể đã đổi)
-  useEffect(() => {
-    if (!localStorage.getItem('absa_token')) return undefined;
-    let cancelled = false;
-    apiClient.get('/api/v1/auth/me')
-      .then((profile) => {
-        if (cancelled) return;
-        if (profile.is_active === false) {
-          localStorage.removeItem('absa_token');
-          localStorage.removeItem('absa_refresh_token');
-          localStorage.removeItem('absa_user');
-          window.location.href = '/login?reason=disabled';
-          return;
-        }
-        localStorage.setItem('absa_user', JSON.stringify(profile));
-        setUser(profile);
-      })
-      .catch(() => {
-        // 401 đã được apiClient xử lý (xóa phiên + về /login); lỗi mạng giữ dữ liệu cũ
-      })
-      .finally(() => { if (!cancelled) setReady(true); });
-    return () => { cancelled = true; };
-  }, []);
+  const [ready, setReady] = useState(() => !(localStorage.getItem('absa_token') || sessionStorage.getItem('absa_token')));
 
   // Đồng bộ user khi apiClient tự refresh token
   useEffect(() => {
     const sync = () => {
-      const saved = localStorage.getItem('absa_user');
-      if (saved) setUser(JSON.parse(saved));
+      const saved = localStorage.getItem('absa_user') || sessionStorage.getItem('absa_user');
+      if (saved) {
+        try {
+          setUser(JSON.parse(saved));
+        } catch {
+          // ignore corrupted JSON
+        }
+      }
     };
     window.addEventListener('absa:auth-updated', sync);
     return () => window.removeEventListener('absa:auth-updated', sync);
@@ -165,6 +147,9 @@ export function AuthProvider({ children }) {
           clearAuth();
           redirectToLogin();
         }
+      })
+      .finally(() => {
+        if (!cancelled) setReady(true);
       });
 
     return () => {
